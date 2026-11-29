@@ -696,7 +696,7 @@ function hoseControls(target, onCount, allowLong) {
     counts.append(longer);
     group.append(entry);
   }
-  for (const [label, choices] of [['ホース口径', diameters], ['本数（1本20m）', counts]]) {
+  for (const [label, choices] of [['ホース径', diameters], ['本数（1本20m）', counts]]) {
     const field = document.createElement('div');
     field.className = 'hose-field';
     field.append(text(label), choices);
@@ -713,7 +713,7 @@ function draw() {
   o.scrollTop = 0;
   $('overlay').classList.toggle('branch-hose-step', step === 2);
   const name = j === null ? '主線' : line.fork ? (j === 0 ? 'A' : 'B') : '直結';
-  const titles = ['ホース口径・本数', '分岐金具', '枝線の口径・本数', '筒先種類', '筒先設定'];
+  const titles = ['ホース径・本数', '分岐金具', '枝線のホース径・本数', '筒先種類', '筒先設定'];
   $('title').textContent = ports[i].label + 'の放口 ' + name + '｜' + titles[step];
   $('back').hidden = step === firstStep;
 
