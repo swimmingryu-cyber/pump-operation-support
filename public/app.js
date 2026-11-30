@@ -116,7 +116,13 @@ function qNozzle(branch) {
   if (!(size > 0 && value > 0)) return null;
   return { q: size * Math.sqrt(value / quadraFlowReferencePressure), p: value, force: null };
 }
-function hoseLoss(d,n,q){if(!(d>0&&n>=0&&q>=0))return 0;const area=Math.PI*(d/1000)**2/4,v=q/60000/area;return 0.025*(n*20)/(d/1000)*1000*v*v/2/1e6}
+function hoseLoss(diameter, count, flowLitresPerMinute) {
+  const coefficient = { 65: 0.136, 50: 0.361 }[diameter];
+  if (!Number.isFinite(coefficient) || !(count >= 0 && flowLitresPerMinute >= 0)) return 0;
+  // The coefficients give MPa for 20 m hoses with flow in m³/min.
+  const flowCubicMetresPerMinute = flowLitresPerMinute / 1000;
+  return coefficient * count * flowCubicMetresPerMinute ** 2;
+}
 
 const nozzleDiameters = [10, 13, 15, 19, 23, 26];
 const reactionReference = 200;
@@ -542,7 +548,7 @@ function render() {
   updateLayout();
   const pr = document.querySelector('.pressure');
   const configured = data.lines.some(line => line.active);
-  pr.textContent = estimatedPressureText(adjustedPressure);
+  pr.textContent = adjustedPressure.toFixed(2) + ' MPa';
   pr.classList.toggle('danger', adjustedPressure > 1.4);
   $('throttle').disabled = !result.ok;
   $('total').hidden = !solution;
