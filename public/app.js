@@ -611,10 +611,12 @@ function closeOverlay() { $('overlay').close(); }
 function startEdit(index, branchIndex = null, mode = 'nozzle') {
   const line = data.lines[index];
   const branch = line.branches[branchIndex];
+  const editingMainHose = branchIndex === null && line.active && Boolean(line.branches[0].setting);
   const needsBranchSetup = line.fork && branch &&
     (!branch.active || !branch.setting || !Number.isSafeInteger(branch.count) || branch.count < 1);
   step = branchIndex === null ? 0 : mode === 'hose' || needsBranchSetup ? 2 : 3;
-  ctx = { i: index, j: branchIndex, mode: needsBranchSetup ? 'nozzle' : mode, firstStep: step,
+  const editMode = editingMainHose ? 'hose' : needsBranchSetup ? 'nozzle' : mode;
+  ctx = { i: index, j: branchIndex, mode: editMode, firstStep: step,
     draft: structuredClone(line) };
   $('delete').hidden = !line.active || branchIndex !== null;
   draw();
@@ -626,6 +628,7 @@ function back() {
   if (step === firstStep) { closeOverlay(); return; }
   if (step === 3 && !draft.fork) step = 1;
   else step--;
+  if (step === 0 && draft.active && draft.branches[0].setting) ctx.mode = 'hose';
   draw();
 }
 function advance(next) { step = next; draw(); }
@@ -755,6 +758,12 @@ function draw() {
   if (step === 0 || step === 2) {
     const onCount = mode === 'hose' ? finish : () => advance(step === 0 ? 1 : 3);
     o.append(hoseControls(step === 0 ? line : b, onCount, step === 0));
+    if (step === 0 && mode === 'hose') {
+      o.append(choice('分岐金具の設定を変更', () => {
+        ctx.mode = 'nozzle';
+        advance(1);
+      }));
+    }
     return;
   }
   if (step === 1) {
