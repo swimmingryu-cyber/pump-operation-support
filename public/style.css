@@ -36,8 +36,8 @@ p { margin: 0; }
 #total { display: grid; gap: 2px; }
 #total-heading { font-weight: 700; }
 #supply-estimate:not(:empty) { display: grid; gap: 4px; }
-.supply-amount { display: block; font-size: clamp(15px, 2.8vw, 27px); line-height: 1.2; }
-#total-value { color: var(--hose-color); font-size: clamp(17px, 3.1vw, 30px); line-height: 1.1; }
+.supply-amount { display: block; font-size: clamp(15px, 2.3vw, 25px); line-height: 1.2; }
+#total-value { color: var(--hose-color); font-size: clamp(19px, 2.8vw, 31px); line-height: 1.1; }
 .pressure { color: #ffdb65; font-size: clamp(25px, 4vw, 44px); line-height: 1.05; white-space: nowrap; }
 #edit-water-settings {
   position: absolute;
@@ -91,7 +91,7 @@ p { margin: 0; }
   .line { grid-template-columns: minmax(0, 1fr); }
   .line button { padding-inline: 3px; font-size: 13px; }
   .branch.with-hose { grid-template-columns: minmax(48px, 1fr) minmax(0, 2fr) auto; }
-  .pressure { font-size: clamp(21px, 6vw, 28px); }
+  .pressure { font-size: clamp(23px, 6vw, 28px); white-space: normal; }
 }
 
 .elevation { display: grid; gap: 4px; }
@@ -134,7 +134,22 @@ html:has(.branch-hose-step[open]) { overflow: hidden; }
 @media (orientation: landscape) {
   .shell {height:100dvh}
   .deck {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
-  .pump {position:sticky;top:0}
+  .pump { position: sticky; top: 0; }
+}
+@media (orientation: landscape) and (min-width: 480px) {
+  .deck { grid-template-columns: minmax(285px, 39fr) minmax(0, 61fr); }
+  .deck.flipped { grid-template-columns: minmax(0, 61fr) minmax(285px, 39fr); }
+  .vehicle {
+    --pump-width: clamp(138px, 19vw, 222px);
+    grid-template-columns: var(--pump-width) minmax(0, 1fr);
+    column-gap: 10px;
+  }
+  .flipped .vehicle { grid-template-columns: minmax(0, 1fr) var(--pump-width); }
+  .pump, .pressure-readout { grid-template-columns: minmax(0, 1fr); }
+  #throttle { max-width: 100%; }
+  .pressure { font-size: clamp(25px, 3.6vw, 44px); white-space: normal; }
+  .port[data-port$=rear] { --port-x: 20%; }
+  .port[data-port$=front] { --port-x: 62%; }
 }
 .lines {grid-template-rows:repeat(4,minmax(44px,auto))}
 .outlet-warning { display: block; }
