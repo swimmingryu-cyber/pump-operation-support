@@ -5,16 +5,16 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0d1929">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <title>ポンプ運用シミュレーター v0.9.26</title>
+  <title>ポンプ運用シミュレーター v0.9.27</title>
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./style.css?v=0925">
+  <link rel="stylesheet" href="./style.css?v=0927">
 </head>
 <body>
   <main class="shell" id="main">
     <header class="top">
       <div class="app-title">
-        <strong>ポンプ運用シミュレーター <small>v0.9.26</small></strong>
+        <strong>ポンプ運用シミュレーター <small>v0.9.27</small></strong>
         <button id="edit-preferences" type="button">設定変更</button>
       </div>
       <button id="reset" type="button">初期化</button>
@@ -83,16 +83,34 @@
           </select></label>
           <label>防火水槽の貯水量（m³・任意） <input id="tank-volume" type="number" inputmode="decimal" min="0" step="any"></label>
           <p id="suction-count-note" class="hint" role="status" hidden></p>
-          <p class="hint">吸水高さは水面からポンプ吸水口まで。直列につないだ吸管は投入1本として扱います。吸管損失と送水能力は実車で確認してください。</p>
-          <p class="hint">資料の試算では、吸水限界高さは平野部（1,013 hPa）で約7.8 m、標高500 m付近の気圧例（954.5 hPa）で約7.4 mです。
-            吸管1本の流量目安は、限界より1 m低いと約540 L/min、3 m低いと約940 L/minです。
-            1口約400 L/min、冷却水50 L/minを想定した参考例です。実際の吸水限界と流量は車両・吸管・運転条件によって変わります。</p>
+          <ul class="water-notes">
+            <li>吸水高さは水面からポンプ吸水口まで。直列につないだ吸管は投入1本として扱います。</li>
+            <li>吸水限界高さの試算は平野部（1,013 hPa）で約7.8 m、標高500 m付近の気圧例（954.5 hPa）で約7.4 mです。</li>
+            <li>①各地点１ｍの余力を残せば、吸管１本で１口放水可能（流量５４０L/min）</li>
+            <li>②各地点３ｍの余力を残せば、吸管１本で２口放水可能（流量９４０L/min）</li>
+            <li>※１口４００ L/min程度を想定、冷却水５０ L/minを考慮</li>
+            <li>上記は資料の参考例です。実際の吸水限界と流量は車両・吸管・運転条件によって変わります。</li>
+          </ul>
         </div>
         <div id="hydrant-fields" hidden>
-          <label>放水なしの入口圧（MPa） <input id="hydrant-static" type="number" inputmode="decimal" min="0" step="any"></label>
-          <label>400 L/min放水時の入口圧（MPa） <input id="hydrant-residual" type="number" inputmode="decimal" min="0" step="any"></label>
-          <p class="hint">同じ入口計器での圧力を想定。追加口数は400 L/min換算の訓練用概算です。実際の給水量と入口圧は実機で確認してください。</p>
-          <p class="hint">2口放水中に一方を止めると、回転数を維持する運転などでは、残った筒先の圧力が上がる場合があります。上がり方は放水条件や自動圧力制御の有無で変わります。</p>
+          <div class="hydrant-methods">
+            <fieldset>
+              <legend>圧力低下から概算</legend>
+              <label>放水なしの入口圧（MPa） <input id="hydrant-static" type="number" inputmode="decimal" min="0" step="any"></label>
+              <label>400 L/min放水時の入口圧（MPa） <input id="hydrant-residual" type="number" inputmode="decimal" min="0" step="any"></label>
+            </fieldset>
+            <fieldset>
+              <legend>流量計の値を入力</legend>
+              <label>流量計の値（L/min） <input id="hydrant-meter-flow" type="number" inputmode="decimal" min="0" step="any"></label>
+            </fieldset>
+          </div>
+          <ul class="water-notes">
+            <li>圧力は同じ入口計器で確認。追加口数は400 L/min換算の訓練用概算です。</li>
+            <li>流量入力には、ポンプ車に接続した消火栓と放口を全開にした条件での流量計の値を使います。</li>
+            <li>両方入力した場合は、流量計の値を採用します。</li>
+            <li>2口放水中に一方を止めると、回転数を維持する運転などでは、残った筒先の圧力が上がる場合があります。</li>
+            <li>上がり方は放水条件や自動圧力制御の有無で変わります。</li>
+          </ul>
         </div>
       </div>
       <footer><button type="submit">保存</button></footer>
@@ -115,6 +133,6 @@
       <footer><button id="reset-preferences" type="button">設定初期化</button><button type="submit">保存</button></footer>
     </form>
   </dialog>
-  <script src="./app.js?v=0926"></script>
+  <script src="./app.js?v=0927"></script>
 </body>
 </html>

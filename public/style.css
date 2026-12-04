@@ -35,6 +35,7 @@ p { margin: 0; }
 #throttle, #pump-heading, #total-heading, #total-status { font-size: clamp(14px, 2.3vw, 21px); }
 #total { display: grid; gap: 2px; }
 #total-heading { font-weight: 700; }
+#supply-estimate { font-size: clamp(15px, 2.8vw, 27px); line-height: 1.2; }
 #total-value { color: var(--hose-color); font-size: clamp(17px, 3.1vw, 30px); line-height: 1.1; }
 .pressure { color: #ffdb65; font-size: clamp(25px, 4vw, 44px); line-height: 1.05; white-space: nowrap; }
 #edit-water-settings {
@@ -151,8 +152,16 @@ html:has(.branch-hose-step[open]) { overflow: hidden; }
   font: inherit;
   padding-inline: 6px;
 }
-#hydrant-flow { width: 9em; }
-#water-settings .hint { font-size: clamp(14px, 2.2vw, 18px); }
+#water-settings input { width: 8em; }
+#water-settings .hint, .water-notes { font-size: clamp(16px, 2.4vw, 20px); color: #c7daee; }
+.water-notes { margin: 0; padding-inline-start: 1.4em; line-height: 1.45; }
+.hydrant-methods { display: grid; gap: 8px; }
+.hydrant-methods fieldset { min-width: 0; margin: 0; }
+.hydrant-methods label + label { margin-top: 6px; }
+@media (orientation: landscape) and (min-width: 580px) {
+  .hydrant-methods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .water-notes { font-size: clamp(16px, 2.35vw, 20px); }
+}
 
 #throttle {
   justify-self: start;

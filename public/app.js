@@ -303,25 +303,30 @@ function waterSupplyCheck(result) {
   const source = waterSource();
   const suppliesWater = result.total > 0;
   if (source === 'hydrant') {
-    const { hydrantStatic, hydrantResidual } = data;
-    if (hydrantStatic == null || hydrantResidual == null) {
-      return { label: '消火栓', summary: '入口圧未入力', shortage: false };
+    const { hydrantMeterFlow, hydrantStatic, hydrantResidual } = data;
+    let supplied = hydrantMeterFlow;
+    let basis = '（流量入力）';
+    if (!Number.isFinite(supplied) || supplied < 0) {
+      if (hydrantStatic == null || hydrantResidual == null) {
+        return { label: '消火栓', summary: '給水条件未入力', shortage: false };
+      }
+      if (!(hydrantStatic > 0 && hydrantResidual > 0 && hydrantResidual <= hydrantStatic)) {
+        return { label: '消火栓', summary: '入口圧の条件を確認', shortage: false };
+      }
+      const drop = (1 - hydrantResidual / hydrantStatic) * 100;
+      const pressureDrop = '圧力低下 ' + drop.toFixed(1) + '%';
+      const additional = [10, 20, 30].findIndex(limit => drop <= limit + 1e-9);
+      if (additional === -1) {
+        return { label: '消火栓', summary: pressureDrop + ' ／ 追加口数は判定保留', shortage: false };
+      }
+      const extraOutlets = 3 - additional;
+      supplied = 400 * (1 + extraOutlets);
+      basis = ' ／ ' + pressureDrop + ' ／ 追加' + extraOutlets + '口相当';
     }
-    if (!(hydrantStatic > 0 && hydrantResidual > 0 && hydrantResidual <= hydrantStatic)) {
-      return { label: '消火栓', summary: '入口圧の条件を確認', shortage: false };
-    }
-    const drop = (1 - hydrantResidual / hydrantStatic) * 100;
-    const pressureDrop = '圧力低下 ' + drop.toFixed(1) + '%';
-    const additional = [10, 20, 30].findIndex(limit => drop <= limit + 1e-9);
-    if (additional === -1) {
-      return { label: '消火栓', summary: pressureDrop + ' ／ 追加口数は判定保留', shortage: false };
-    }
-    const extraOutlets = 3 - additional;
-    const supplied = 400 * (1 + extraOutlets);
     const difference = result.total - supplied;
     const shortage = suppliesWater && difference > 1e-6;
     const deficit = difference < 1 ? '1 L/min未満' : flowText(difference);
-    const summary = pressureDrop + ' ／ 追加' + extraOutlets + '口相当 ／ 概算給水 ' + flowText(supplied)
+    const summary = '概算吸水見込み ' + flowText(supplied) + basis
       + (shortage ? ' ／ 給水不足の見込み ' + deficit : '');
     return { label: '消火栓', summary, shortage };
   }
@@ -886,13 +891,14 @@ suctionCountInput.onchange = () => {
   suctionCountNote.hidden = suctionCountInput.value !== '2';
 };
 const tankVolumeInput = $('tank-volume');
+const hydrantMeterInput = $('hydrant-meter-flow');
 const hydrantStaticInput = $('hydrant-static');
 const hydrantResidualInput = $('hydrant-residual');
 suctionInput.append(...suctionHeights.map(height => new Option(height + ' m', String(height))));
 function updateWaterSourceFields() {
   const source = waterSourceInput.value;
   $('draft-fields').hidden = suctionInput.disabled = suctionCountInput.disabled = tankVolumeInput.disabled = source !== 'draft';
-  $('hydrant-fields').hidden = hydrantStaticInput.disabled = hydrantResidualInput.disabled = source !== 'hydrant';
+  $('hydrant-fields').hidden = hydrantMeterInput.disabled = hydrantStaticInput.disabled = hydrantResidualInput.disabled = source !== 'hydrant';
 }
 waterSourceInput.onchange = updateWaterSourceFields;
 $('edit-water-settings').onclick = () => {
@@ -901,10 +907,11 @@ $('edit-water-settings').onclick = () => {
   suctionCountInput.value = data.suctionCount ?? '';
   suctionCountInput.onchange();
   tankVolumeInput.value = data.tankVolume ?? '';
+  hydrantMeterInput.value = data.hydrantMeterFlow ?? '';
   hydrantStaticInput.value = data.hydrantStatic ?? '';
   hydrantResidualInput.value = data.hydrantResidual ?? '';
   updateWaterSourceFields();
-  [waterSourceInput, suctionInput, suctionCountInput, tankVolumeInput, hydrantStaticInput, hydrantResidualInput].forEach(updateSelectedField);
+  [waterSourceInput, suctionInput, suctionCountInput, tankVolumeInput, hydrantMeterInput, hydrantStaticInput, hydrantResidualInput].forEach(updateSelectedField);
   waterDialog.showModal();
 };
 $('water-settings-close').onclick = () => waterDialog.close();
@@ -918,6 +925,7 @@ $('water-settings-form').onsubmit = event => {
     data.tankVolume = tankVolumeInput.value === '' ? null : tankVolumeInput.valueAsNumber;
   }
   if (data.waterSource === 'hydrant') {
+    data.hydrantMeterFlow = hydrantMeterInput.value === '' ? null : hydrantMeterInput.valueAsNumber;
     data.hydrantStatic = hydrantStaticInput.value === '' ? null : hydrantStaticInput.valueAsNumber;
     data.hydrantResidual = hydrantResidualInput.value === '' ? null : hydrantResidualInput.valueAsNumber;
   }
@@ -962,6 +970,7 @@ $('reset').onclick = () => {
   delete data.suctionHeight;
   delete data.suctionCount;
   delete data.hydrantFlow;
+  delete data.hydrantMeterFlow;
   delete data.hydrantStatic;
   delete data.hydrantResidual;
   delete data.tankVolume;
