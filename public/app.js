@@ -305,7 +305,7 @@ function waterSupplyCheck(result) {
   if (source === 'hydrant') {
     const { hydrantMeterFlow, hydrantStatic, hydrantResidual } = data;
     let supplied = hydrantMeterFlow;
-    let basis = '（流量入力）';
+    let details = '';
     if (!Number.isFinite(supplied) || supplied < 0) {
       if (hydrantStatic == null || hydrantResidual == null) {
         return { label: '消火栓', summary: '給水条件未入力', shortage: false };
@@ -321,14 +321,12 @@ function waterSupplyCheck(result) {
       }
       const extraOutlets = 3 - additional;
       supplied = 400 * (1 + extraOutlets);
-      basis = ' ／ ' + pressureDrop + ' ／ 追加' + extraOutlets + '口相当';
+      details = pressureDrop + ' ／ 追加' + extraOutlets + '口相当';
     }
     const difference = result.total - supplied;
     const shortage = suppliesWater && difference > 1e-6;
     const deficit = difference < 1 ? '1 L/min未満' : flowText(difference);
-    const summary = '概算吸水見込み ' + flowText(supplied) + basis
-      + (shortage ? ' ／ 給水不足の見込み ' + deficit : '');
-    return { label: '消火栓', summary, shortage };
+    return { label: '消火栓', flow: flowText(supplied), details, deficit, shortage };
   }
   const height = data.suctionHeight;
   if (source !== 'draft' || !suppliesWater) return null;
@@ -570,8 +568,25 @@ function render() {
   $('total-status').hidden = result.ok;
   const water = solution ? waterSupplyCheck(solution) : null;
   const supplyEstimate = $('supply-estimate');
-  supplyEstimate.textContent = water ? water.label + ' ' + water.summary : '';
-  supplyEstimate.classList.toggle('danger', Boolean(water?.shortage));
+  supplyEstimate.replaceChildren();
+  if (water?.flow) {
+    const rows = [['消火栓　概算吸水見込み', water.flow]];
+    if (water.shortage) rows.push(['給水不足の見込み', water.deficit]);
+    for (const [label, value] of rows) {
+      const row = document.createElement('div');
+      const amount = document.createElement('strong');
+      amount.className = 'supply-amount';
+      amount.textContent = value;
+      const caption = document.createElement('div');
+      caption.textContent = label;
+      row.append(caption, amount);
+      if (label === '給水不足の見込み') row.classList.add('danger');
+      supplyEstimate.append(row);
+    }
+    if (water.details) supplyEstimate.append(text(water.details));
+  } else if (water) {
+    supplyEstimate.textContent = water.label + ' ' + water.summary;
+  }
   const gearWarning = equipmentWarning(equipment);
   const alert = $('alert');
   alert.classList.toggle('danger', Boolean(gearWarning));
