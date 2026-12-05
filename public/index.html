@@ -5,16 +5,16 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0d1929">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <title>ポンプ運用シミュレーター v0.9.31</title>
+  <title>ポンプ運用シミュレーター v0.9.33</title>
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./style.css?v=0931">
+  <link rel="stylesheet" href="./style.css?v=0933">
 </head>
 <body>
   <main class="shell" id="main">
     <header class="top">
       <div class="app-title">
-        <strong>ポンプ運用シミュレーター <small>v0.9.31</small></strong>
+        <strong>ポンプ運用シミュレーター <small>v0.9.33</small></strong>
         <button id="edit-preferences" type="button">設定変更</button>
       </div>
       <button id="reset" type="button">初期化</button>
@@ -82,6 +82,11 @@
             <option value="">未設定</option><option value="1">1本</option><option value="2">2本（並列）</option>
           </select></label>
           <label>防火水槽の貯水量（m³・任意） <input id="tank-volume" type="number" inputmode="decimal" min="0" step="any"></label>
+          <div class="location-controls">
+            <span id="draft-location"></span>
+            <button id="choose-draft-location" type="button">今回だけ変更</button>
+          </div>
+          <p id="draft-pressure-status" class="hint" role="status"></p>
           <label>現地気圧（hPa） <input id="draft-pressure" type="number" inputmode="decimal" min="1" max="1200" step="any"></label>
           <label>水温（℃） <input id="water-temperature" type="number" inputmode="decimal" min="0" max="60" step="any"></label>
           <small id="seasonal-water-temperature" class="hint"></small>
@@ -110,11 +115,8 @@
         <h3>無圧水利</h3>
           <ul class="water-notes">
             <li>吸水高さは水面からポンプ吸水口まで。直列につないだ吸管は投入1本として扱います。</li>
-            <li>吸水限界高さの試算は平野部（1,013 hPa）で約7.8 m、標高500 m付近の気圧例（954.5 hPa）で約7.4 mです。</li>
-            <li>①各地点１ｍの余力を残せば、吸管１本で１口放水可能（流量５４０L/min）</li>
-            <li>②各地点３ｍの余力を残せば、吸管１本で２口放水可能（流量９４０L/min）</li>
-            <li>※１口４００ L/min程度を想定、冷却水５０ L/minを考慮</li>
-            <li>上記は資料の参考例です。実際の吸水限界と流量は車両・吸管・運転条件によって変わります。</li>
+            <li>推定給水量は、東京消防庁の実車試験を参考に、吸管本数と吸水高さに応じて上限を設定した概算です。</li>
+            <li>実際の流量は車両・吸管・送水圧力などの条件によって変わります。</li>
           </ul>
         <h3>有圧水利（消火栓）</h3>
           <ul class="water-notes">
@@ -140,11 +142,46 @@
           <p class="hint">使用する器具の仕様を確認して入力してください。</p>
         </fieldset>
         <label>吸管径（mm） <input id="suction-diameter" type="number" inputmode="decimal" min="1" step="any" required></label>
+        <section class="location-controls">
+          <p id="default-location"></p>
+          <button id="choose-default-location" type="button">気圧取得の既定地点を設定</button>
+          <button id="offline-map" type="button">地図をダウンロード</button>
+          <p class="hint">電波が届かない地域や通信が途絶えた地域で活動する場合は、通信できるうちに活動予定地域の地図・標高データをダウンロードしてください。</p>
+        </section>
         <p id="preferences-status" class="hint" role="status"></p>
       </div>
       <footer><button id="reset-preferences" type="button">設定初期化</button><button type="submit">保存</button></footer>
     </form>
   </dialog>
-  <script src="./app.js?v=0931"></script>
+  <dialog class="overlay" id="location-picker" aria-labelledby="location-title">
+    <div class="editor">
+      <header><h2 id="location-title">地点を選択</h2><button id="close-location" type="button">戻る</button></header>
+      <div class="options">
+        <form id="place-search"><label>地名 <input id="place-name" type="search" required></label><button>検索</button></form>
+        <div id="place-results"></div>
+        <div id="terrain-map" role="img" aria-label="地図。指一本で移動し、地図の中心を選択できます">
+          <div id="terrain-tiles"></div><span id="terrain-crosshair" aria-hidden="true">＋</span>
+        </div>
+        <div class="location-controls">
+          <button id="zoom-in" type="button" aria-label="拡大">＋</button>
+          <button id="zoom-out" type="button" aria-label="縮小">−</button>
+          <a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a>
+        </div>
+        <small class="hint" id="terrain-coverage"></small>
+        <p id="terrain-status" role="status"></p>
+        <label>標高（m） <input id="point-elevation" type="number" min="-500" max="9000" step="any"></label>
+        <div id="download-controls" hidden>
+          <label>保存範囲 <select id="offline-area"><option value="default">鶴来～市ノ瀬の水利周辺</option><option value="viewport">表示中の範囲</option></select></label>
+          <button id="check-download" type="button">容量を確認</button>
+          <button id="start-download" type="button" hidden>この範囲を保存</button>
+          <button id="cancel-download" type="button" hidden>中止</button>
+          <p id="download-status" role="status"></p>
+        </div>
+      </div>
+      <footer><button id="use-location" type="button">この地点を使う</button></footer>
+    </div>
+  </dialog>
+  <script src="./terrain.js?v=0933"></script>
+  <script src="./app.js?v=0933"></script>
 </body>
 </html>

@@ -22,6 +22,15 @@ const defaultEquipmentLimits = {
   fork: hosePressureReference, coupling: 1.3
 };
 const preferencesKey = 'pump-operation-preferences';
+function validLocation(point) {
+  return Number.isFinite(point?.lat) && Math.abs(point.lat) <= 85.05
+    && Number.isFinite(point?.lon) && Math.abs(point.lon) <= 180;
+}
+function locationLabel(point) {
+  if (!validLocation(point)) return '地点未設定';
+  const name = point.name || point.lat.toFixed(4) + ', ' + point.lon.toFixed(4);
+  return Number.isFinite(point.elevation) ? name + '（標高 ' + point.elevation + ' m）' : name;
+}
 function readPreferences() {
   let saved;
   try { saved = JSON.parse(localStorage.getItem(preferencesKey)); } catch {}
@@ -30,7 +39,7 @@ function readPreferences() {
     const limit = saved?.equipmentLimits?.[key];
     if (Number.isFinite(limit) && limit > 0) equipmentLimits[key] = limit;
   }
-  return { equipmentLimits, suctionDiameter: saved?.suctionDiameter > 0 ? saved.suctionDiameter : defaultSuctionDiameter };
+  return { equipmentLimits, suctionDiameter: saved?.suctionDiameter > 0 ? saved.suctionDiameter : defaultSuctionDiameter, location: validLocation(saved?.location) ? saved.location : null };
 }
 
 let preferences = readPreferences();
@@ -284,14 +293,21 @@ function outletWarnings(nozzle, target) {
 
 function appendOutletWarnings(container, warnings) {
   const groups = [
-    ['danger', '↑ ', warnings.danger],
+    ['danger', '', warnings.danger],
     ['low-output', '↓ ', warnings.low]
   ];
   for (const [color, direction, messages] of groups) {
     if (!messages.length) continue;
     const status = document.createElement('span');
     status.className = 'outlet-warning ' + color;
-    status.textContent = direction + messages.join(' ／ ');
+    if (color === 'danger') {
+      const title = document.createElement('strong');
+      title.className = 'reaction-warning-title';
+      title.textContent = '反動力注意';
+      status.append(title, messages.join(' ／ ').slice(title.textContent.length));
+    } else {
+      status.textContent = direction + messages.join(' ／ ');
+    }
     container.append(status);
   }
 }
@@ -315,8 +331,14 @@ function estimateDraftFlow({ height, count, diameter, pressure, hPa, temperature
   // Assume equal branches, equal reference length, and quadratic loss.
   const lossAtReferenceFlow = 2.1 * (75 / diameter) ** 5 + 0.2;
   const suctionFlow = count * 1000 * Math.sqrt(Math.max(0, availableHead) / lossAtReferenceFlow);
+  // Tokyo Fire Department, pump performance study (part 1), Table 8.
+  // Use the lower measured value of the two pump types at each test height.
+  // https://www.tfd.metro.tokyo.lg.jp/content/safetyreport/000005291.pdf
+  const [atOneMetre, atFourAndHalfMetres] = count === 1 ? [1340, 1030] : [2150, 1690];
+  const fraction = (Math.max(1, Math.min(4.5, height)) - 1) / 3.5;
+  const testedFlow = atOneMetre + fraction * (atFourAndHalfMetres - atOneMetre);
   const referenceFlow = pressure <= 0.85 ? 2000 : 1400;
-  return Math.min(suctionFlow, referenceFlow);
+  return Math.min(suctionFlow, testedFlow, referenceFlow);
 }
 
 function waterSupplyCheck(result) {
@@ -390,14 +412,14 @@ function showHoseWarning(button, checks, index, branchIndex) {
     check.exceeded && check.index === index && check.branchIndex === branchIndex);
   if (!exceeded.length) return;
   button.classList.add('hose-pressure-warning', 'flash-over');
-  const label = document.createElement('small');
-  label.textContent = exceeded.map(check => check.label + 'の警告参考値超過').join(' ／ ');
-  button.append(label);
-}
-
-function equipmentWarning(checks) {
-  if (checks.some(check => check.exceeded)) return '機材の警告参考値を超過';
-  return '';
+  const heading = document.createElement('strong');
+  heading.className = 'equipment-alert-heading';
+  heading.textContent = '圧力超過';
+  const risk = document.createElement('small');
+  risk.className = 'equipment-alert-risk';
+  risk.textContent = '破損の危険';
+  button.append(heading, risk);
+  button.setAttribute('aria-label', button.getAttribute('aria-label') + '、圧力超過、破損の危険');
 }
 
 function elevationLabel(value) {
@@ -535,9 +557,14 @@ function render() {
         }
         const estimate = document.createElement('small');
         estimate.className = 'mixed-estimate';
-        if (warnings.danger.length && !warnings.low.length) estimate.classList.add('danger');
         if (warnings.low.length && !warnings.danger.length) estimate.classList.add('low-output');
-        estimate.textContent = nozzleEstimate(nozzle);
+        const flowValue = document.createElement('span');
+        flowValue.textContent = nozzleFlowText(roundEstimatedFlow(nozzle.q));
+        flowValue.classList.toggle('nozzle-over-reference', nozzle.q > path.target.q + 1e-6);
+        const pressureValue = document.createElement('span');
+        pressureValue.textContent = nozzle.p.toFixed(2) + ' MPa';
+        pressureValue.classList.toggle('nozzle-over-reference', nozzle.p > path.target.p + 1e-6);
+        estimate.append('推定 ', flowValue, ' ／ ', pressureValue);
         const previousOutput = beforeNozzleStop.get(branch);
         if (previousOutput && previousOutput !== estimate.textContent &&
             !warnings.danger.length && !warnings.low.length &&
@@ -608,31 +635,16 @@ function render() {
   } else if (water) {
     supplyEstimate.textContent = water.label + ' ' + water.summary;
   }
-  const gearWarning = equipmentWarning(equipment);
   const alert = $('alert');
-  alert.classList.toggle('danger', Boolean(gearWarning));
-  const warnings = solution ? [adjustedPressure > 0 ? pumpWarnings(solution) : '', gearWarning].filter(Boolean) : [];
-  const hasOver = canAdjust && (Boolean(gearWarning) || hasHighReaction || adjustedPressure > 1.4);
+  const hasOver = canAdjust && (hasHighReaction || adjustedPressure > 1.4);
   const hasUnder = canAdjust && hasLowOutput;
   $('throttle').classList.toggle('flash-over', hasOver);
   $('throttle').classList.toggle('flash-under', hasUnder);
   $('throttle').setAttribute('aria-label', ['スロットル調整',
     hasOver ? '超過警告あり' : '', hasUnder ? '圧力不足あり' : ''].filter(Boolean).join('、'));
-  alert.textContent = solution ? warnings.filter(warning => warning !== gearWarning).join(' ／ ')
+  alert.textContent = solution ? (adjustedPressure > 0 ? pumpWarnings(solution) : '')
     : !result.ok ? '未入力の筒先・ホースがあります'
     : configured ? '全線停止中' : '';
-  if (gearWarning) {
-    const heading = document.createElement('strong');
-    heading.className = 'equipment-alert-heading';
-    heading.textContent = '圧力超過';
-    const risk = document.createElement('span');
-    risk.className = 'equipment-alert-risk';
-    risk.textContent = '破損の危険';
-    alert.prepend(heading, risk);
-    alert.title = gearWarning;
-  } else {
-    alert.removeAttribute('title');
-  }
 }
 function updateLayout() {
   const map = $('map');
@@ -907,7 +919,10 @@ const limitInputs = Object.keys(defaultEquipmentLimits).map(key => [key, $('limi
 
 const diameterInput = $('suction-diameter');
 
+let preferenceLocation;
 function fillPreferencesForm(settings) {
+  preferenceLocation = settings.location;
+  $('default-location').textContent = locationLabel(preferenceLocation);
   diameterInput.value = settings.suctionDiameter;
   for (const [key, input] of limitInputs) input.value = settings.equipmentLimits[key];
 }
@@ -917,10 +932,15 @@ $('edit-preferences').onclick = () => {
   preferencesStatus.textContent = '';
   preferencesDialog.showModal();
 };
+$('choose-default-location').onclick = () => terrain.open(preferenceLocation, point => {
+  preferenceLocation = point;
+  $('default-location').textContent = locationLabel(point);
+});
+$('offline-map').onclick = () => terrain.open(preferenceLocation, null);
 $('close-preferences').onclick = () => preferencesDialog.close();
 $('reset-preferences').onclick = () => {
-  if (!confirm('器具の圧力警告値を初期値に戻しますか？')) return;
-  preferences = { equipmentLimits: { ...defaultEquipmentLimits }, suctionDiameter: defaultSuctionDiameter };
+  if (!confirm('圧力警告値・吸管径・既定地点を初期化しますか？')) return;
+  preferences = { equipmentLimits: { ...defaultEquipmentLimits }, suctionDiameter: defaultSuctionDiameter, location: null };
   fillPreferencesForm(preferences);
   preferencesStatus.textContent = persistPreferences()
     ? '設定を初期化しました' : 'この画面では初期化しました。端末への保存ができませんでした。';
@@ -934,7 +954,7 @@ preferencesForm.onsubmit = event => {
     preferencesStatus.textContent = '圧力警告値には0より大きい数値を入力してください。';
     return;
   }
-  preferences = { equipmentLimits, suctionDiameter: diameterInput.valueAsNumber };
+  preferences = { equipmentLimits, suctionDiameter: diameterInput.valueAsNumber, location: preferenceLocation };
   const persisted = persistPreferences();
   render();
   if (persisted) preferencesDialog.close();
@@ -950,6 +970,56 @@ const waterSourceInput = $('water-source');
 const suctionInput = $('suction-height');
 const suctionCountInput = $('suction-count');
 const draftPressureInput = $('draft-pressure');
+let draftPoint, draftPressureSource, draftPressureRequest;
+const draftPressureStatus = $('draft-pressure-status');
+const chooseDraftPoint = $('choose-draft-location');
+const waterSave = $('water-settings-form').querySelector('[type=submit]');
+function showDraftPoint() {
+  const point = draftPoint ?? preferences.location;
+  $('draft-location').textContent = locationLabel(point);
+  chooseDraftPoint.textContent = point ? '今回だけ変更' : '地点を設定';
+}
+function stopPressureRequest() {
+  draftPressureRequest?.abort();
+  draftPressureRequest = null;
+  waterSave.disabled = false;
+}
+async function refreshDraftPressure() {
+  stopPressureRequest();
+  const point = draftPoint ?? preferences.location;
+  if (waterSourceInput.value !== 'draft' || !point || draftPressureSource === '手入力') return;
+  const request = new AbortController();
+  draftPressureRequest = request;
+  draftPressureInput.value = '';
+  draftPressureSource = '';
+  draftPressureStatus.textContent = '現地気圧を取得中';
+  waterSave.disabled = true;
+  try {
+    const result = await terrain.localPressure(point, request.signal);
+    if (request !== draftPressureRequest) return;
+    draftPressureInput.value = result ? result.value.toFixed(1) : '';
+    draftPressureSource = result?.label ?? '';
+    draftPressureStatus.textContent = draftPressureSource || '気圧を取得できません。手入力できます。';
+  } catch {
+    if (request === draftPressureRequest) draftPressureStatus.textContent = '気圧を取得できません。手入力できます。';
+  } finally {
+    if (request === draftPressureRequest) stopPressureRequest();
+  }
+}
+chooseDraftPoint.onclick = () => terrain.open(draftPoint ?? preferences.location, point => {
+  draftPoint = point;
+  draftPressureSource = '';
+  draftPressureInput.value = '';
+  showDraftPoint();
+  refreshDraftPressure();
+});
+draftPressureInput.oninput = () => {
+  stopPressureRequest();
+  draftPressureSource = draftPressureInput.value === '' ? '' : '手入力';
+  draftPressureStatus.textContent = draftPressureSource;
+};
+waterDialog.addEventListener('close', stopPressureRequest);
+
 const waterTemperatureInput = $('water-temperature');
 waterTemperatureInput.placeholder = String(seasonalWaterTemperature);
 $('seasonal-water-temperature').textContent = '未入力時：' + seasonalWaterTemperature + ' ℃（季節の参考値）';
@@ -963,12 +1033,19 @@ function updateWaterSourceFields() {
   $('draft-fields').hidden = suctionInput.disabled = suctionCountInput.disabled = tankVolumeInput.disabled = draftPressureInput.disabled = waterTemperatureInput.disabled = source !== 'draft';
   $('hydrant-fields').hidden = hydrantMeterInput.disabled = hydrantStaticInput.disabled = hydrantResidualInput.disabled = source !== 'hydrant';
 }
-waterSourceInput.onchange = updateWaterSourceFields;
+waterSourceInput.onchange = () => {
+  updateWaterSourceFields();
+  refreshDraftPressure();
+};
 $('edit-water-settings').onclick = () => {
   waterSourceInput.value = waterSource();
   suctionInput.value = data.suctionHeight ?? '';
   suctionCountInput.value = data.suctionCount ?? '';
+  draftPoint = validLocation(data.draftPoint) ? data.draftPoint : null;
+  draftPressureSource = data.draftPressureSource ?? (Number.isFinite(data.draftPressure) ? '手入力' : '');
   draftPressureInput.value = data.draftPressure ?? '';
+  draftPressureStatus.textContent = draftPressureSource;
+  showDraftPoint();
   waterTemperatureInput.value = data.waterTemperature ?? '';
   tankVolumeInput.value = data.tankVolume ?? '';
   hydrantMeterInput.value = data.hydrantMeterFlow ?? '';
@@ -977,6 +1054,7 @@ $('edit-water-settings').onclick = () => {
   updateWaterSourceFields();
   [waterSourceInput, suctionInput, suctionCountInput, tankVolumeInput, hydrantMeterInput, hydrantStaticInput, hydrantResidualInput].forEach(updateSelectedField);
   waterDialog.showModal();
+  refreshDraftPressure();
 };
 $('water-settings-close').onclick = () => waterDialog.close();
 $('water-settings-form').onsubmit = event => {
@@ -988,6 +1066,8 @@ $('water-settings-form').onsubmit = event => {
     data.suctionCount = suctionCountInput.value === '' ? null : Number(suctionCountInput.value);
     data.tankVolume = tankVolumeInput.value === '' ? null : tankVolumeInput.valueAsNumber;
     data.draftPressure = draftPressureInput.value === '' ? null : draftPressureInput.valueAsNumber;
+    data.draftPressureSource = draftPressureSource;
+    data.draftPoint = draftPoint;
     data.waterTemperature = waterTemperatureInput.value === '' ? null : waterTemperatureInput.valueAsNumber;
   }
   if (data.waterSource === 'hydrant') {
@@ -999,6 +1079,23 @@ $('water-settings-form').onsubmit = event => {
   waterDialog.close();
 };
 save();
+async function refreshSavedDraftPressure() {
+  const point = validLocation(data.draftPoint) ? data.draftPoint : preferences.location;
+  if (waterSource() !== 'draft' || !point || data.draftPressureSource === '手入力'
+      || (!data.draftPressureSource && Number.isFinite(data.draftPressure))) return;
+  const previousPressure = data.draftPressure;
+  const previousSource = data.draftPressureSource;
+  const previousPoint = data.draftPoint;
+  data.draftPressure = null;
+  render();
+  const result = await terrain.localPressure(point, new AbortController().signal);
+  if (waterSource() !== 'draft' || data.draftPoint !== previousPoint || data.draftPressure !== null
+      || data.draftPressureSource !== previousSource || waterDialog.open) return;
+  data.draftPressure = result?.value ?? null;
+  data.draftPressureSource = result?.label ?? '';
+  if (previousPressure !== data.draftPressure || previousSource !== data.draftPressureSource) save();
+}
+refreshSavedDraftPressure();
 
 document.querySelectorAll('[data-port]').forEach(button => {
   button.onclick = () => startEdit(ports.findIndex(port => port.key === button.dataset.port));
@@ -1041,6 +1138,8 @@ $('reset').onclick = () => {
   delete data.hydrantResidual;
   delete data.tankVolume;
   delete data.draftPressure;
+  delete data.draftPressureSource;
+  delete data.draftPoint;
   delete data.waterTemperature;
   delete data.equipmentLimits;
   Object.assign(data, { flipped: false, lines: ports.map(emptyLine) });
