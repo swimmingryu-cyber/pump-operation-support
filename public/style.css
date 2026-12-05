@@ -60,6 +60,8 @@ p { margin: 0; }
 .flipped .line { border-left: 0; border-right: 3px solid #6bd4fa; }
 .line.paused { background: #463322; border-color: #ffc374; }
 .line button { min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.line .line-card { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; text-align: center; }
+.line-card-title { display: block; padding-bottom: 3px; margin-bottom: 3px; border-bottom: 1px solid #6885a3; font-weight: 700; }
 .line button small { display: block; color: #d3e3f3; font-size: 12px; }
 .branches { display: grid; gap: 3px; }
 .branch { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px; }

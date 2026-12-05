@@ -284,7 +284,7 @@ function outletWarnings(nozzle, target) {
   const danger = [];
   const low = [];
   if (nozzle.force !== null && nozzle.force >= reactionReference) {
-    danger.push('反動力注意 ' + Math.round(nozzle.force) + ' N（参考値200 N）');
+    danger.push('反動力注意 ' + Math.round(nozzle.force) + ' N');
   }
   if (nozzle.q === 0) low.push('放水見込みなし');
   else if (nozzle.q < target.q * lowFlowFraction) low.push('設定流量の80％未満');
@@ -434,6 +434,16 @@ function control(label, handler, ariaLabel) {
   return button;
 }
 
+function lineCard(title, handler, ariaLabel) {
+  const button = control('', handler, ariaLabel);
+  button.classList.add('line-card');
+  const heading = document.createElement('span');
+  heading.className = 'line-card-title';
+  heading.textContent = title;
+  button.append(heading);
+  return button;
+}
+
 function alignHoses() {
   const map = $('map');
   const bounds = map.getBoundingClientRect();
@@ -504,7 +514,7 @@ function render() {
     row.className = paused ? 'line paused' : 'line';
     row.dataset.line = key;
     row.style.setProperty('--slot', index + 1);
-    const main = control(label, () => startEdit(index), label + 'の主線を編集');
+    const main = lineCard('主線（' + label + '）', () => startEdit(index), label + 'の主線を編集');
     const mainDetails = document.createElement('small');
     mainDetails.textContent = `${line.diam} mm × ${line.count}本${line.fork ? '・分岐' : '・直結'}`;
     main.append(mainDetails);
@@ -518,7 +528,7 @@ function render() {
       group.className = line.fork ? 'branch with-hose' : 'branch';
       if (line.fork) {
         const branchLabel = branchIndex === 0 ? 'A' : 'B';
-        const hoseEdit = control('枝線 ' + branchLabel, () => startEdit(index, branchIndex, 'hose'),
+        const hoseEdit = lineCard('枝線 ' + branchLabel, () => startEdit(index, branchIndex, 'hose'),
           label + 'の枝線 ' + branchLabel + 'を編集');
         const hoseDetails = document.createElement('small');
         hoseDetails.textContent = branch.count ? branch.diam + ' mm × ' + branch.count + '本' : '本数未設定';
@@ -526,7 +536,7 @@ function render() {
         showHoseWarning(hoseEdit, equipment, index, branchIndex);
         group.append(hoseEdit);
       }
-      const edit = control(branch.active ? name : '＋ ' + name + 'を追加',
+      const edit = (branch.active ? lineCard : control)(branch.active ? name : '＋ ' + name + 'を追加',
         () => startEdit(index, branchIndex), label + 'の' + name + (branch.active ? 'を編集' : 'を追加'));
       if (branch.active) {
         const details = document.createElement('small');
