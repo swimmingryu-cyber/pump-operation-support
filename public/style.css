@@ -37,7 +37,8 @@ p { margin: 0; }
 #total-heading { font-weight: 700; }
 #supply-estimate:not(:empty) { display: grid; gap: 4px; }
 .supply-amount { display: block; font-size: clamp(15px, 2.3vw, 25px); line-height: 1.2; }
-#total-value { color: var(--hose-color); font-size: clamp(19px, 2.8vw, 31px); line-height: 1.1; }
+#total-value { color: var(--hose-color); }
+#total-value, #supply-estimate .danger .supply-amount { font-size: clamp(19px, 2.8vw, 31px); line-height: 1.1; }
 .pressure { color: #ffdb65; font-size: clamp(25px, 4vw, 44px); line-height: 1.05; white-space: nowrap; }
 #edit-water-settings {
   position: absolute;
@@ -158,7 +159,7 @@ html:has(.branch-hose-step[open]) { overflow: hidden; }
 .long-hose-entry input { width: 8em; min-height: 40px; font: inherit; }
 .long-hose-entry label { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
-#water-settings .editor { font-size: clamp(18px, 3vw, 24px); }
+#water-settings .editor { font-size: clamp(15px, 2.5vw, 20px); }
 #water-settings h2 { font-size: clamp(21px, 3.5vw, 28px); }
 #water-settings .options, #draft-fields, #hydrant-fields { display: grid; gap: 8px; }
 #water-settings label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
@@ -216,3 +217,16 @@ html:has(.branch-hose-step[open]) { overflow: hidden; }
 #preferences input, #preferences select { min-width: 0; min-height: 44px; font: inherit; }
 
 .line button .mixed-estimate.output-changed { color: #b2d7bf; }
+
+.equipment-alert-heading, .equipment-alert-risk { display: block; }
+.equipment-alert-heading {
+  font-size: clamp(20px, 3vw, 32px);
+  color: #ff9393;
+  animation: equipment-alert-pulse 2s ease-in-out infinite alternate;
+}
+@keyframes equipment-alert-pulse {
+  to { color: #ffc2c2; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .equipment-alert-heading { animation: none; }
+}

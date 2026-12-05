@@ -8,7 +8,9 @@ const storageKey = 'pump-v087';
 const elevations = [-30, -20, -10, 0, 10, 20, 30];
 const pressurePerMetre = 0.00980665;
 const suctionHeights = Array.from({ length: 21 }, (_, index) => index / 2);
-const parallelSuctionNote = '吸管2本の効果試算は未実装';
+const defaultSuctionDiameter = 75;
+const seasonalWaterTemperatures = [5, 5, 10, 10, 15, 15, 20, 25, 20, 15, 10, 5];
+const seasonalWaterTemperature = seasonalWaterTemperatures[new Date().getMonth()];
 const equipmentTypes = {
   50: '50 mmホース', 65: '65 mmホース',
   fork: '分岐金具', coupling: '結合金具'
@@ -28,7 +30,7 @@ function readPreferences() {
     const limit = saved?.equipmentLimits?.[key];
     if (Number.isFinite(limit) && limit > 0) equipmentLimits[key] = limit;
   }
-  return { equipmentLimits };
+  return { equipmentLimits, suctionDiameter: saved?.suctionDiameter > 0 ? saved.suctionDiameter : defaultSuctionDiameter };
 }
 
 let preferences = readPreferences();
@@ -299,6 +301,24 @@ function waterSource() {
   return data.waterSource ?? (suctionHeights.includes(data.suctionHeight) ? 'draft' : '');
 }
 
+function estimateDraftFlow({ height, count, diameter, pressure, hPa, temperature }) {
+  if (!suctionHeights.includes(height) || ![1, 2].includes(count)
+      || !Number.isFinite(diameter) || diameter <= 0 || !Number.isFinite(hPa) || hPa <= 0
+      || !Number.isFinite(temperature) || temperature < 0 || temperature > 60
+      || !Number.isFinite(pressure) || pressure <= 0 || pressure > 1.4) return null;
+
+  // Relative to the existing 7.8 m reference at 1013 hPa and an assumed 20 °C.
+  const vapourKPa = celsius => 0.61094 * Math.exp(17.625 * celsius / (celsius + 243.04));
+  const availableHead = 7.8 - height + (hPa - 1013) / 98.0665
+    - (vapourKPa(temperature) - vapourKPa(20)) / 9.80665;
+  // Fire-water design example: 2.1 m hose loss + 0.2 m strainer loss at 1000 L/min.
+  // Assume equal branches, equal reference length, and quadratic loss.
+  const lossAtReferenceFlow = 2.1 * (75 / diameter) ** 5 + 0.2;
+  const suctionFlow = count * 1000 * Math.sqrt(Math.max(0, availableHead) / lossAtReferenceFlow);
+  const referenceFlow = pressure <= 0.85 ? 2000 : 1400;
+  return Math.min(suctionFlow, referenceFlow);
+}
+
 function waterSupplyCheck(result) {
   const source = waterSource();
   const suppliesWater = result.total > 0;
@@ -328,16 +348,17 @@ function waterSupplyCheck(result) {
     const deficit = difference < 1 ? '1 L/min未満' : flowText(difference);
     return { label: '消火栓', flow: flowText(supplied), details, deficit, shortage };
   }
-  const height = data.suctionHeight;
   if (source !== 'draft' || !suppliesWater) return null;
-  const count = data.suctionCount;
-  const pipes = count === 1 ? '吸管1系統' : count === 2 ? '吸管2系統（並列）' : '吸管本数未設定';
-  const summary = suctionHeights.includes(height)
-    ? '吸水 ' + height + ' m'
-    : '吸水高さ未設定';
-  return { label: '無圧水利', shortage: false,
-    summary: [summary, pipes, count === 2 ? parallelSuctionNote : '', '送水可否は要確認']
-      .filter(Boolean).join(' ／ ') };
+  const supplied = estimateDraftFlow({
+    height: data.suctionHeight, count: data.suctionCount,
+    diameter: preferences.suctionDiameter, pressure: result.p,
+    hPa: data.draftPressure, temperature: data.waterTemperature ?? seasonalWaterTemperature
+  });
+  const label = '無圧水利';
+  if (supplied === null) return { label, summary: '給水量の試算不可' };
+  const difference = result.total - supplied;
+  return { label, flow: flowText(supplied), details: '参考値',
+    deficit: difference < 1 ? '1 L/min未満' : flowText(difference), shortage: difference > 1e-6 };
 }
 
 function pumpWarnings(result) {
@@ -570,7 +591,7 @@ function render() {
   const supplyEstimate = $('supply-estimate');
   supplyEstimate.replaceChildren();
   if (water?.flow) {
-    const rows = [['消火栓　概算吸水見込み', water.flow]];
+    const rows = [[water.label + '　推定給水量', water.flow]];
     if (water.shortage) rows.push(['給水不足の見込み', water.deficit]);
     for (const [label, value] of rows) {
       const row = document.createElement('div');
@@ -597,9 +618,21 @@ function render() {
   $('throttle').classList.toggle('flash-under', hasUnder);
   $('throttle').setAttribute('aria-label', ['スロットル調整',
     hasOver ? '超過警告あり' : '', hasUnder ? '圧力不足あり' : ''].filter(Boolean).join('、'));
-  alert.textContent = solution ? warnings.join(' ／ ')
+  alert.textContent = solution ? warnings.filter(warning => warning !== gearWarning).join(' ／ ')
     : !result.ok ? '未入力の筒先・ホースがあります'
     : configured ? '全線停止中' : '';
+  if (gearWarning) {
+    const heading = document.createElement('strong');
+    heading.className = 'equipment-alert-heading';
+    heading.textContent = '圧力超過';
+    const risk = document.createElement('span');
+    risk.className = 'equipment-alert-risk';
+    risk.textContent = '破損の危険';
+    alert.prepend(heading, risk);
+    alert.title = gearWarning;
+  } else {
+    alert.removeAttribute('title');
+  }
 }
 function updateLayout() {
   const map = $('map');
@@ -872,7 +905,10 @@ const preferencesForm = $('preferences-form');
 const preferencesStatus = $('preferences-status');
 const limitInputs = Object.keys(defaultEquipmentLimits).map(key => [key, $('limit-' + key)]);
 
+const diameterInput = $('suction-diameter');
+
 function fillPreferencesForm(settings) {
+  diameterInput.value = settings.suctionDiameter;
   for (const [key, input] of limitInputs) input.value = settings.equipmentLimits[key];
 }
 
@@ -884,7 +920,7 @@ $('edit-preferences').onclick = () => {
 $('close-preferences').onclick = () => preferencesDialog.close();
 $('reset-preferences').onclick = () => {
   if (!confirm('器具の圧力警告値を初期値に戻しますか？')) return;
-  preferences = { equipmentLimits: { ...defaultEquipmentLimits } };
+  preferences = { equipmentLimits: { ...defaultEquipmentLimits }, suctionDiameter: defaultSuctionDiameter };
   fillPreferencesForm(preferences);
   preferencesStatus.textContent = persistPreferences()
     ? '設定を初期化しました' : 'この画面では初期化しました。端末への保存ができませんでした。';
@@ -898,7 +934,7 @@ preferencesForm.onsubmit = event => {
     preferencesStatus.textContent = '圧力警告値には0より大きい数値を入力してください。';
     return;
   }
-  preferences = { equipmentLimits };
+  preferences = { equipmentLimits, suctionDiameter: diameterInput.valueAsNumber };
   const persisted = persistPreferences();
   render();
   if (persisted) preferencesDialog.close();
@@ -906,14 +942,17 @@ preferencesForm.onsubmit = event => {
 };
 
 const waterDialog = $('water-settings');
+const waterGuide = $('water-guide');
+$('open-water-guide').onclick = () => waterGuide.showModal();
+$('close-water-guide').onclick = () => waterGuide.close();
+
 const waterSourceInput = $('water-source');
 const suctionInput = $('suction-height');
 const suctionCountInput = $('suction-count');
-const suctionCountNote = $('suction-count-note');
-suctionCountNote.textContent = parallelSuctionNote;
-suctionCountInput.onchange = () => {
-  suctionCountNote.hidden = suctionCountInput.value !== '2';
-};
+const draftPressureInput = $('draft-pressure');
+const waterTemperatureInput = $('water-temperature');
+waterTemperatureInput.placeholder = String(seasonalWaterTemperature);
+$('seasonal-water-temperature').textContent = '未入力時：' + seasonalWaterTemperature + ' ℃（季節の参考値）';
 const tankVolumeInput = $('tank-volume');
 const hydrantMeterInput = $('hydrant-meter-flow');
 const hydrantStaticInput = $('hydrant-static');
@@ -921,7 +960,7 @@ const hydrantResidualInput = $('hydrant-residual');
 suctionInput.append(...suctionHeights.map(height => new Option(height + ' m', String(height))));
 function updateWaterSourceFields() {
   const source = waterSourceInput.value;
-  $('draft-fields').hidden = suctionInput.disabled = suctionCountInput.disabled = tankVolumeInput.disabled = source !== 'draft';
+  $('draft-fields').hidden = suctionInput.disabled = suctionCountInput.disabled = tankVolumeInput.disabled = draftPressureInput.disabled = waterTemperatureInput.disabled = source !== 'draft';
   $('hydrant-fields').hidden = hydrantMeterInput.disabled = hydrantStaticInput.disabled = hydrantResidualInput.disabled = source !== 'hydrant';
 }
 waterSourceInput.onchange = updateWaterSourceFields;
@@ -929,7 +968,8 @@ $('edit-water-settings').onclick = () => {
   waterSourceInput.value = waterSource();
   suctionInput.value = data.suctionHeight ?? '';
   suctionCountInput.value = data.suctionCount ?? '';
-  suctionCountInput.onchange();
+  draftPressureInput.value = data.draftPressure ?? '';
+  waterTemperatureInput.value = data.waterTemperature ?? '';
   tankVolumeInput.value = data.tankVolume ?? '';
   hydrantMeterInput.value = data.hydrantMeterFlow ?? '';
   hydrantStaticInput.value = data.hydrantStatic ?? '';
@@ -947,6 +987,8 @@ $('water-settings-form').onsubmit = event => {
     data.suctionHeight = suctionInput.value === '' ? null : Number(suctionInput.value);
     data.suctionCount = suctionCountInput.value === '' ? null : Number(suctionCountInput.value);
     data.tankVolume = tankVolumeInput.value === '' ? null : tankVolumeInput.valueAsNumber;
+    data.draftPressure = draftPressureInput.value === '' ? null : draftPressureInput.valueAsNumber;
+    data.waterTemperature = waterTemperatureInput.value === '' ? null : waterTemperatureInput.valueAsNumber;
   }
   if (data.waterSource === 'hydrant') {
     data.hydrantMeterFlow = hydrantMeterInput.value === '' ? null : hydrantMeterInput.valueAsNumber;
@@ -998,6 +1040,8 @@ $('reset').onclick = () => {
   delete data.hydrantStatic;
   delete data.hydrantResidual;
   delete data.tankVolume;
+  delete data.draftPressure;
+  delete data.waterTemperature;
   delete data.equipmentLimits;
   Object.assign(data, { flipped: false, lines: ports.map(emptyLine) });
   save();
