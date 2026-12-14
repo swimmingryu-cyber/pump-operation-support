@@ -5,16 +5,16 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0d1929">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <title>ポンプ運用シミュレーター v0.9.37</title>
+  <title>ポンプ運用シミュレーター v0.9.38</title>
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./style.css?v=0937">
+  <link rel="stylesheet" href="./style.css?v=0938">
 </head>
 <body>
   <main class="shell" id="main">
     <header class="top">
       <div class="app-title">
-        <strong>ポンプ運用シミュレーター <small>v0.9.37</small></strong>
+        <strong>ポンプ運用シミュレーター <small>v0.9.38</small></strong>
         <button id="edit-preferences" type="button">設定変更</button>
       </div>
       <button id="reset" type="button">初期化</button>
@@ -87,6 +87,32 @@
       <section class="lines" id="lines" aria-label="設定済みホースライン"></section>
     </div>
   </main>
+  <section id="valve-panel" class="valve-panel" aria-labelledby="valve-title" hidden>
+    <div class="valve-head">
+      <strong id="valve-title"></strong>
+      <button id="valve-close" type="button" aria-label="バルブ調整を閉じる">×</button>
+    </div>
+    <div id="valve-branches" class="valve-branches" aria-label="調整する枝線">
+      <button type="button" data-valve-branch="0" aria-pressed="false">枝線A</button>
+      <button type="button" data-valve-branch="1" aria-pressed="false">枝線B</button>
+    </div>
+    <svg id="valve-arc" viewBox="0 0 150 127" role="slider" tabindex="0" aria-label="バルブ開度"
+      aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" hidden>
+      <g id="valve-shape">
+        <path class="valve-sector" d="M30 106V23 A83 83 0 0 1 113 106Z"/>
+        <path id="valve-fill"/>
+        <path class="valve-track" d="M30 23 A83 83 0 0 1 113 106"/>
+        <path id="valve-progress"/>
+        <path id="valve-lever"/>
+        <circle class="valve-handle" cx="30" cy="106" r="3"/>
+        <circle id="valve-handle" class="valve-handle" r="8"/>
+      </g>
+      <text id="valve-open-label" y="14">全開</text>
+      <text id="valve-closed-label" y="122">全閉</text>
+      <text id="valve-value" y="81"></text>
+    </svg>
+    <button id="edit-valve-line" type="button" hidden>付設を変更</button>
+  </section>
   <dialog class="overlay" id="overlay" aria-labelledby="title">
     <div class="editor">
       <header><h2 id="title">設定</h2><button id="close" type="button">閉じる</button></header>
@@ -213,8 +239,8 @@
       <footer><button id="use-location" type="button">この地点を使う</button></footer>
     </div>
   </dialog>
-  <script src="./municipalities.js?v=0937"></script>
-  <script src="./terrain.js?v=0937"></script>
-  <script src="./app.js?v=0937"></script>
+  <script src="./municipalities.js?v=0938"></script>
+  <script src="./terrain.js?v=0938"></script>
+  <script src="./app.js?v=0938"></script>
 </body>
 </html>
