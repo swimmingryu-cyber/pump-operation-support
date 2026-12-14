@@ -54,11 +54,44 @@ p { margin: 0; }
 .flipped #edit-water-settings { left: 61%; }
 .alarm, .caution { color: #ffcf74; }
 .danger { color: #ff9999; }
-.lines { grid-area: lines; min-width: 0; display: grid; grid-template-rows: repeat(4, minmax(44px, 1fr)); gap: 4px; }
+.lines { grid-area: lines; min-width: 0; display: grid; grid-template-rows: repeat(4, minmax(44px, 1fr)); gap: 8px; }
 .lines p { grid-row: 1 / -1; align-self: center; padding: 10px; color: #c7daee; }
-.line { grid-row: var(--slot); align-self: center; display: grid; grid-template-columns: minmax(74px, 1fr) minmax(0, 4fr); gap: 3px; padding: 3px; border-left: 3px solid #6bd4fa; border-radius: 7px; background: #172d46; }
-.flipped .line { border-left: 0; border-right: 3px solid #6bd4fa; }
-.line.paused { background: #463322; border-color: #ffc374; }
+.line {
+  position: relative;
+  grid-row: var(--slot);
+  align-self: center;
+  display: grid;
+  grid-template-columns: minmax(74px, 1fr) minmax(0, 4fr);
+  gap: 3px;
+  padding: 3px 3px 3px 12px;
+  border-radius: 7px;
+  background: var(--line-tint, #172d46);
+}
+.line::before {
+  content: "";
+  position: absolute;
+  inset: 6px auto 6px 2px;
+  width: 6px;
+  border: 2px solid var(--hose-color);
+  border-right: 0;
+  border-radius: 7px 0 0 7px;
+  pointer-events: none;
+}
+.flipped .line { padding-inline: 3px 12px; }
+.flipped .line::before {
+  inset: 6px 2px 6px auto;
+  border-left: 0;
+  border-right: 2px solid var(--hose-color);
+  border-radius: 0 7px 7px 0;
+}
+.line[data-line="left-rear"] { --line-tint: #302d40; --card-tint: #3a374d; --stop-tint: #423e57; }
+.line[data-line="left-front"] { --line-tint: #1d3248; --card-tint: #263a50; --stop-tint: #293e55; }
+.line[data-line="right-front"] { --line-tint: #35312c; --card-tint: #403b35; --stop-tint: #49423b; }
+.line[data-line="right-rear"] { --line-tint: #1c3735; --card-tint: #23413e; --stop-tint: #284a45; }
+.line.paused { background: #463322; --card-tint: #203a55; }
+.line.paused::before { border-color: #ffc374; }
+.line .line-card { background-color: var(--card-tint, #203a55); }
+.line .stop:not(.paused) { background-color: var(--stop-tint, #203a55); }
 .line button { min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
 .line .line-card { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; text-align: center; }
 .line-card-title { display: block; padding-bottom: 3px; margin-bottom: 3px; border-bottom: 1px solid #6885a3; font-weight: 700; }
@@ -371,6 +404,7 @@ html:has(.branch-hose-step[open]) { overflow: hidden; }
     min-height: 0;
     grid-template-rows: none;
     grid-auto-rows: max-content;
+    gap: 8px;
     align-content: start;
     overflow: auto;
     overscroll-behavior: contain;
