@@ -497,6 +497,7 @@ function render() {
   const result = calculate();
   const targetPressure = pressureForAdjustment(result);
   const manual = manualPressure !== null;
+  $('main').classList.toggle('manual-active', manual);
   const pumpPressure = manualPressure ?? adjustedPressure;
   const canAdjust = result.ok && Math.abs(targetPressure - adjustedPressure) > 1e-9;
   const solution = result.paths.length ? solve(result.lines, pumpPressure) : null;
@@ -506,6 +507,7 @@ function render() {
   $('flip').setAttribute('aria-pressed', String(Boolean(data.flipped)));
   const equipment = solution ? equipmentChecks(solution) : [];
   const list = $('lines');
+  const lineScroll = list.scrollTop;
   list.replaceChildren();
   data.lines.forEach((line, index) => {
     const { key, label } = ports[index];
@@ -628,6 +630,7 @@ function render() {
     list.append(hint);
   }
   updateLayout();
+  if (manual) list.scrollTop = lineScroll;
   const pr = document.querySelector('.pressure');
   const configured = data.lines.some(line => line.active);
   pr.textContent = pumpPressure.toFixed(2) + ' MPa';
@@ -672,6 +675,7 @@ function render() {
 }
 function updateLayout() {
   const map = $('map');
+  if (!map.offsetHeight) return;
   map.style.setProperty('--lines-height', $('lines').offsetHeight + 'px');
   map.style.setProperty('--truck-scale', String(176 / map.offsetHeight));
   alignHoses();
@@ -1127,6 +1131,8 @@ document.querySelectorAll('[data-port]').forEach(button => {
 $('manual-pump-toggle').onclick = () => {
   manualPressure = manualPressure === null ? Math.min(adjustedPressure, manualPressureMax) : null;
   beforeNozzleStop.clear();
+  $('deck').scrollTop = 0;
+  $('lines').scrollTop = 0;
   render();
 };
 $('manual-pressure').oninput = event => {

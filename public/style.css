@@ -296,3 +296,131 @@ html:has(.branch-hose-step[open]) { overflow: hidden; }
 
 #map-load-status:empty { display: none; }
 .location-controls a, #location-picker .hint a { color: var(--hose-color); }
+
+/* Keep both controls visible while the hose lines update on smaller screens. */
+@media (max-width: 900px), (max-height: 520px) {
+  .shell.manual-active {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .manual-active .deck {
+    flex: 1;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "vehicle" "lines";
+    gap: 6px;
+    align-items: stretch;
+    overflow: hidden;
+  }
+  .manual-active .vehicle {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    min-height: 0;
+  }
+  .manual-active .map,
+  .manual-active .pressure-readout,
+  .manual-active #total,
+  .manual-active #total-status { display: none; }
+  .manual-active .pump {
+    position: static;
+    padding: 2px 4px;
+    min-height: 0;
+    overflow: auto;
+  }
+  .manual-active .pump:not(:has(#alert:not(:empty), #supply-estimate:not(:empty))) { display: none; }
+  .manual-active .manual-pump {
+    order: -1;
+    flex-shrink: 0;
+    padding: 0;
+  }
+  .manual-active #manual-pump-toggle { white-space: nowrap; }
+  .manual-active .manual-pump-controls {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    margin-top: 4px;
+  }
+  .manual-active .manual-pump-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    column-gap: 4px;
+    padding: 3px 6px;
+  }
+  .manual-active .manual-pump-value {
+    grid-area: 1 / 1;
+    gap: 0 4px;
+  }
+  .manual-active .manual-pump-value output { font-size: clamp(19px, 5.5vw, 24px); }
+  .manual-active .manual-pump-slider { display: contents; }
+  .manual-active .manual-pump-slider button {
+    grid-row: 1;
+    min-width: 44px;
+    padding-inline: 4px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .manual-active .manual-pump-slider input {
+    grid-area: 2 / 1 / 3 / -1;
+    min-height: 34px;
+    touch-action: pan-y;
+  }
+  .manual-active .lines {
+    min-height: 0;
+    grid-template-rows: none;
+    grid-auto-rows: max-content;
+    align-content: start;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .manual-active .line { grid-row: auto; }
+  .manual-active .lines p { grid-row: auto; }
+  .manual-active .line-card-title {
+    padding-bottom: 1px;
+    margin-bottom: 1px;
+  }
+  .manual-active .line button small { line-height: 1.23; }
+  .manual-active .line { grid-template-columns: minmax(0, 1fr); }
+  .manual-active .line > .line-card {
+    flex-flow: row wrap;
+    align-items: baseline;
+    gap: 0 6px;
+    min-height: 36px;
+  }
+  .manual-active .line > .line-card .line-card-title { border: 0; }
+  .manual-active .line .branch.with-hose {
+    grid-template-columns: minmax(56px, 1fr) minmax(0, 3fr) auto;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 520px), (orientation: landscape) and (max-width: 900px) {
+  .manual-active .deck {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "vehicle lines";
+  }
+  .manual-active .deck.flipped {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-areas: "lines vehicle";
+  }
+}
+
+@media (orientation: portrait) and (max-width: 479px) {
+  .manual-active #edit-preferences,
+  .manual-active #reset { display: none; }
+}
+
+@media (orientation: landscape) and (max-height: 320px) {
+  .manual-active #manual-pump-toggle { min-height: 38px; }
+  .manual-active .manual-pump-slider input { min-height: 30px; }
+}
+
+@media (orientation: landscape) and (max-height: 320px) {
+  .manual-active .line .branch.with-hose {
+    grid-template-columns: minmax(48px, 1fr) minmax(0, 5fr) auto;
+  }
+  .manual-active .line button small { font-size: 11px; }
+  .manual-active .line button .reaction-readout { font-size: 13px; }
+}
