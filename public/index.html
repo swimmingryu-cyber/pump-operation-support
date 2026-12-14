@@ -5,16 +5,16 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0d1929">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <title>ポンプ運用シミュレーター v0.9.34</title>
+  <title>ポンプ運用シミュレーター v0.9.35</title>
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./style.css?v=0934">
+  <link rel="stylesheet" href="./style.css?v=0935">
 </head>
 <body>
   <main class="shell" id="main">
     <header class="top">
       <div class="app-title">
-        <strong>ポンプ運用シミュレーター <small>v0.9.34</small></strong>
+        <strong>ポンプ運用シミュレーター <small>v0.9.35</small></strong>
         <button id="edit-preferences" type="button">設定変更</button>
       </div>
       <button id="reset" type="button">初期化</button>
@@ -56,6 +56,33 @@
           <div id="supply-estimate" class="hint"></div>
           <div id="alert" class="alarm" role="status"></div>
         </div>
+        <section class="manual-pump" aria-label="マニュアル送水調整">
+          <button id="manual-pump-toggle" type="button" aria-pressed="false" aria-controls="manual-pump-controls">マニュアル送水調整</button>
+          <div id="manual-pump-controls" class="manual-pump-controls" hidden>
+            <div class="manual-pump-field">
+              <div class="manual-pump-value">
+                <label for="manual-pressure">吐出圧力</label>
+                <output id="manual-pressure-value" for="manual-pressure"></output>
+              </div>
+              <div class="manual-pump-slider">
+                <button type="button" data-manual-input="manual-pressure" data-delta="-0.05" aria-label="吐出圧力を0.05 MPa下げる">−0.05</button>
+                <input id="manual-pressure" type="range" min="0" step="any">
+                <button type="button" data-manual-input="manual-pressure" data-delta="0.05" aria-label="吐出圧力を0.05 MPa上げる">＋0.05</button>
+              </div>
+            </div>
+            <div class="manual-pump-field">
+              <div class="manual-pump-value">
+                <label for="manual-flow">総送水量</label>
+                <output id="manual-flow-value" for="manual-flow"></output>
+              </div>
+              <div class="manual-pump-slider">
+                <button type="button" data-manual-input="manual-flow" data-delta="-25" aria-label="総送水量を25 L/min下げる">−25</button>
+                <input id="manual-flow" type="range" min="0" step="any">
+                <button type="button" data-manual-input="manual-flow" data-delta="25" aria-label="総送水量を25 L/min上げる">＋25</button>
+              </div>
+            </div>
+          </div>
+        </section>
       </section>
       <section class="lines" id="lines" aria-label="設定済みホースライン"></section>
     </div>
@@ -137,15 +164,13 @@
           <legend>器具の圧力警告値（MPa）</legend>
           <label>50 mmホース <input id="limit-50" type="number" inputmode="decimal" step="any" required></label>
           <label>65 mmホース <input id="limit-65" type="number" inputmode="decimal" step="any" required></label>
-          <label>分岐金具 <input id="limit-fork" type="number" inputmode="decimal" step="any" required></label>
-          <label>結合金具 <input id="limit-coupling" type="number" inputmode="decimal" step="any" required></label>
           <p class="hint">使用する器具の仕様を確認して入力してください。</p>
         </fieldset>
         <label>吸管径（mm） <input id="suction-diameter" type="number" inputmode="decimal" min="1" step="any" required></label>
         <section class="location-controls">
           <p id="default-location"></p>
           <button id="choose-default-location" type="button">気圧取得の既定地点を設定</button>
-          <button id="offline-map" type="button">地図をダウンロード</button>
+          <button id="offline-map" type="button">オフライン地図</button>
           <p class="hint">電波が届かない地域や通信が途絶えた地域で活動する場合は、通信できるうちに活動予定地域の地図・標高データをダウンロードしてください。</p>
         </section>
         <p id="preferences-status" class="hint" role="status"></p>
@@ -157,16 +182,19 @@
     <div class="editor">
       <header><h2 id="location-title">地点を選択</h2><button id="close-location" type="button">戻る</button></header>
       <div class="options">
-        <form id="place-search"><label>地名 <input id="place-name" type="search" required></label><button>検索</button></form>
-        <div id="place-results"></div>
+        <div class="location-controls">
+          <label>都道府県 <select id="map-prefecture"></select></label>
+          <label>市区町村 <select id="map-municipality"></select></label>
+        </div>
         <div id="terrain-map" role="img" aria-label="地図。指一本で移動し、地図の中心を選択できます">
           <div id="terrain-tiles"></div><span id="terrain-crosshair" aria-hidden="true">＋</span>
         </div>
         <div class="location-controls">
           <button id="zoom-in" type="button" aria-label="拡大">＋</button>
           <button id="zoom-out" type="button" aria-label="縮小">−</button>
-          <a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a>
         </div>
+        <small class="hint">地図・標高データ出典 <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院</a> ／ 自治体データ <a href="https://github.com/code4fukui/localgovjp" target="_blank" rel="noopener">Code for FUKUI</a></small>
+        <p id="map-load-status" class="hint" role="status"></p>
         <small class="hint" id="terrain-coverage"></small>
         <p id="terrain-status" role="status"></p>
         <label>標高（m） <input id="point-elevation" type="number" min="-500" max="9000" step="any"></label>
@@ -175,13 +203,18 @@
           <button id="check-download" type="button">容量を確認</button>
           <button id="start-download" type="button" hidden>この範囲を保存</button>
           <button id="cancel-download" type="button" hidden>中止</button>
+          <div class="location-controls">
+            <button id="delete-map-range" type="button" disabled>選択範囲の保存地図を削除</button>
+            <button id="delete-all-maps" type="button" disabled>保存地図をすべて削除</button>
+          </div>
           <p id="download-status" role="status"></p>
         </div>
       </div>
       <footer><button id="use-location" type="button">この地点を使う</button></footer>
     </div>
   </dialog>
-  <script src="./terrain.js?v=0934"></script>
-  <script src="./app.js?v=0934"></script>
+  <script src="./municipalities.js?v=0935"></script>
+  <script src="./terrain.js?v=0935"></script>
+  <script src="./app.js?v=0935"></script>
 </body>
 </html>
