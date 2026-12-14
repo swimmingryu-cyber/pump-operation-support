@@ -234,7 +234,7 @@ html:has(.branch-hose-step[open]) { overflow: hidden; }
   .equipment-alert-heading { animation: none; }
 }
 
-.location-controls, #place-search, #place-results { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.location-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 #location-picker .editor { width: min(100%, 660px); }
 #terrain-map { position: relative; height: clamp(190px, 44dvh, 420px); overflow: hidden; touch-action: none; background: #254059; cursor: grab; }
 #terrain-map:active { cursor: grabbing; }
@@ -246,6 +246,53 @@ html:has(.branch-hose-step[open]) { overflow: hidden; }
 
 #terrain-tiles .offline-tile { outline: 1px solid #247e62aa; outline-offset: -1px; }
 
-.line .reaction-warning-title, .line .nozzle-over-reference { color: #ff9999; }
-.line .reaction-warning-title { font-size: clamp(15px, 2.15vw, 24px); white-space: nowrap; }
+.line .reaction-readout.danger, .line .nozzle-over-reference { color: #ff9999; }
+
 #supply-estimate .danger .supply-amount { color: inherit; white-space: normal; }
+
+.pressure, #manual-pressure-value { color: #ffdb65; }
+#manual-flow-value { color: var(--hose-color); }
+.manual-pump { grid-column: 1 / -1; padding: 8px 4px 4px; }
+.manual-pump-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+.manual-pump-field {
+  min-width: 0;
+  padding: 4px 5px;
+  border: 1px solid #466783;
+  border-radius: 8px;
+}
+.manual-pump-value {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 5px;
+}
+.manual-pump-value output {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.05;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.manual-pump-slider {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 3px;
+}
+.manual-pump-slider button { min-width: 36px; padding-inline: 3px; }
+.manual-pump-slider input {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  margin: 0;
+  accent-color: var(--hose-color);
+}
+.line button .reaction-readout { font-size: 14px; font-weight: 700; }
+
+#map-load-status:empty { display: none; }
+.location-controls a, #location-picker .hint a { color: var(--hose-color); }

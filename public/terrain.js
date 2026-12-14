@@ -5,13 +5,14 @@ const terrain = (() => {
   const tiles = $('terrain-tiles');
   const cacheName = 'pump-terrain-v1';
   const manifestUrl = new URL('./offline-terrain-index', location.href).href;
-  const defaultCenter = { lat: 36.4528, lon: 136.6256, name: '鶴来' };
+  const defaultCenter = { lat: 36.470207, lon: 136.601352, name: '石川県白山市明島町' };
   const elevationZoom = 14;
   const minimumZoom = 10;
   const maximumZoom = 15;
   const tileSize = 256;
-  let center, zoom, selection, mapGeneration = 0, elevationGeneration = 0;
-  let drag, downloadPlan, downloadAbort, searchGeneration = 0, savedCoverage = [];
+  let center, zoom, selection, elevationGeneration = 0;
+  let drag, downloadPlan, downloadAbort, savedCoverage = [];
+  let deletingMaps = false;
   const status = message => { $('terrain-status').textContent = message; };
   const downloadStatus = message => { $('download-status').textContent = message; };
 
@@ -37,8 +38,13 @@ const terrain = (() => {
   }
 
   const cache = () => caches.open(cacheName);
+  async function cachedResponse(url) {
+    if (!('caches' in window)) return null;
+    try { return await (await cache()).match(url); } catch { return null; }
+  }
+
   async function responseFor(url, signal) {
-    const saved = 'caches' in window ? await (await cache()).match(url) : null;
+    const saved = await cachedResponse(url);
     if (saved) return saved;
     const response = await fetch(url, { signal: signal ?? AbortSignal.timeout(8500) });
     if (!response.ok) throw new Error('Tile unavailable');
@@ -67,9 +73,40 @@ const terrain = (() => {
     const [a, b] = pointers.values();
     return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
   }
+  function updateMapStatus() {
+    const images = [...visibleTiles.values()];
+    const failed = images.filter(image => image.dataset.state === 'failed').length;
+    $('map-load-status').textContent = failed === 0 ? ''
+      : failed === images.length ? '地図を読み込めません。通信または保存範囲を確認してください。'
+      : '一部の地図を読み込めません。';
+  }
+
+  async function loadMapImage(image, url) {
+    const saved = await cachedResponse(url);
+    const objectUrl = saved ? URL.createObjectURL(await saved.blob()) : null;
+    if (!image.isConnected) {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      return;
+    }
+    image.onload = () => {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      image.dataset.state = 'loaded';
+      updateMapStatus();
+    };
+    image.onerror = () => {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (image.getAttribute('src') === objectUrl) {
+        image.src = url;
+        return;
+      }
+      image.dataset.state = 'failed';
+      updateMapStatus();
+    };
+    image.src = objectUrl ?? url;
+  }
+
   function draw() {
     if (!dialog.open) return;
-    const generation = ++mapGeneration;
     const bounds = tileBounds(zoom);
     const visible = new Set();
     eachTile(bounds, zoom, (x, y) => {
@@ -81,16 +118,9 @@ const terrain = (() => {
         image.alt = '';
         visibleTiles.set(url, image);
         tiles.append(image);
-        const requestedZoom = zoom;
-        const requestedUrl = url;
-        responseFor(url).then(response => response.blob()).then(blob => {
-          if (!image.isConnected) return;
-          const src = URL.createObjectURL(blob);
-          image.onload = image.onerror = () => URL.revokeObjectURL(src);
-          image.src = src;
-        }).catch(() => {
-          if (generation === mapGeneration && requestedZoom === zoom && visibleTiles.get(requestedUrl) === image)
-            status('一部の地図を表示できません。保存範囲や通信状態を確認してください。');
+        loadMapImage(image, url).catch(() => {
+          image.dataset.state = 'failed';
+          updateMapStatus();
         });
       }
       image.classList.toggle('offline-tile', savedCoverage.includes(url));
@@ -104,6 +134,7 @@ const terrain = (() => {
       }
     }
     const { x, y } = projected(center, elevationZoom);
+    updateMapStatus();
     const covered = savedCoverage.includes(tileUrl(elevationZoom, Math.floor(x / tileSize), Math.floor(y / tileSize), true));
     $('terrain-crosshair').textContent = covered ? '⊕' : '＋';
     $('terrain-coverage').textContent = covered ? '中心地点：保存範囲内' : '中心地点：保存範囲外';
@@ -216,34 +247,21 @@ const terrain = (() => {
   map.onpointerup = map.onpointercancel = finishDrag;
   new ResizeObserver(draw).observe(map);
 
-  $('place-search').onsubmit = async event => {
-    event.preventDefault();
-    const term = $('place-name').value.trim();
-    if (!term) return;
-    const generation = ++searchGeneration;
-    const results = $('place-results');
-    results.textContent = '検索中';
-    const params = new URLSearchParams({ name: term, language: 'ja', count: '5', countryCode: 'JP' });
-    try {
-      const response = await fetch('https://geocoding-api.open-meteo.com/v1/search?' + params, { signal: AbortSignal.timeout(8500) });
-      if (!response.ok) throw new Error('Search failed');
-      const payload = await response.json();
-      if (generation !== searchGeneration || !dialog.open) return;
-      results.replaceChildren();
-      for (const place of payload.results ?? []) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = [place.name, place.admin1, place.admin2].filter(Boolean).join('・');
-        button.onclick = () => {
-          results.replaceChildren();
-          moveTo({ lat: place.latitude, lon: place.longitude, name: place.name });
-        };
-        results.append(button);
-      }
-      if (!results.childElementCount) results.textContent = '候補がありません。地図から選べます。';
-    } catch {
-      if (generation === searchGeneration && dialog.open) results.textContent = '地名検索に接続できません。地図から選べます。';
+  const prefecture = $('map-prefecture');
+  const municipality = $('map-municipality');
+  for (const name of Object.keys(municipalitiesByPrefecture)) prefecture.add(new Option(name, name));
+  function listMunicipalities() {
+    municipality.replaceChildren(new Option('市区町村を選択', ''));
+    for (const [index, [name]] of municipalitiesByPrefecture[prefecture.value].entries()) {
+      municipality.add(new Option(name, String(index)));
     }
+  }
+  prefecture.onchange = listMunicipalities;
+  municipality.onchange = () => {
+    if (!municipality.value) return;
+    const [name, lat, lon] = municipalitiesByPrefecture[prefecture.value][Number(municipality.value)];
+    zoom = 13;
+    moveTo({ lat, lon, name: prefecture.value + name });
   };
 
   // Approximate settlement and river corridors. Final water-source coverage requires field review.
@@ -290,10 +308,73 @@ const terrain = (() => {
     $('start-download').hidden = true;
   }
 
-  async function readCoverage() {
-    const index = await (await cache()).match(manifestUrl);
-    return index ? await index.json() : [];
+  async function readCoverage(offlineCache = null) {
+    const entries = await (offlineCache ?? await cache()).keys();
+    return entries.map(entry => entry.url).filter(url =>
+      url.startsWith('https://cyberjapandata.gsi.go.jp/xyz/'));
   }
+
+  function setOfflineBusy(busy) {
+    $('check-download').disabled = $('offline-area').disabled = busy;
+    $('delete-map-range').disabled = $('delete-all-maps').disabled =
+      busy || !('caches' in window);
+  }
+
+  function withOfflineWrite(operation) {
+    return navigator.locks
+      ? navigator.locks.request(cacheName, { ifAvailable: true }, lock => {
+        if (!lock) throw new Error('Offline map is busy');
+        return operation();
+      })
+      : operation();
+  }
+
+  async function deleteMaps(all) {
+    if (downloadAbort || deletingMaps || !('caches' in window)) return;
+    const range = all ? null : new Set(urlsForDownload());
+    if (range?.size === 0) {
+      downloadStatus('表示中の範囲を削除するには、地図を拡大してください。');
+      return;
+    }
+    deletingMaps = true;
+    setOfflineBusy(true);
+    try {
+      await withOfflineWrite(async () => {
+        const offlineCache = await cache();
+        const stored = await readCoverage(offlineCache);
+        const matches = all ? stored : stored.filter(url => range.has(url));
+        if (!matches.length) {
+          downloadStatus('対象範囲に保存済みの地図・標高データはありません。');
+          return;
+        }
+        const target = all ? 'すべての保存地図・標高データ' : '選択範囲の保存地図・標高データ';
+        if (!confirm(target + '（' + matches.length + ' 件）をこの端末から削除しますか？')) return;
+        invalidateDownload();
+        let removed = 0;
+        try {
+          for (const url of matches) {
+            if (await offlineCache.delete(url)) removed++;
+          }
+        } finally {
+          savedCoverage = await readCoverage(offlineCache);
+          await offlineCache.delete(manifestUrl);
+          for (const image of visibleTiles.values()) image.remove();
+          visibleTiles.clear();
+          draw();
+          refreshPoint();
+        }
+        downloadStatus(removed + ' 件を削除しました。保存済み ' + savedCoverage.length + ' 件。');
+      });
+    } catch {
+      downloadStatus('地図を削除できませんでした。一部だけ削除された場合があります。');
+    } finally {
+      deletingMaps = false;
+      setOfflineBusy(Boolean(downloadAbort));
+    }
+  }
+
+  $('delete-map-range').onclick = () => deleteMaps(false);
+  $('delete-all-maps').onclick = () => deleteMaps(true);
 
   $('offline-area').onchange = invalidateDownload;
   $('check-download').onclick = async () => {
@@ -315,53 +396,53 @@ const terrain = (() => {
 
   $('cancel-download').onclick = () => downloadAbort?.abort();
   $('start-download').onclick = async () => {
-    if (!downloadPlan || downloadAbort) return;
+    if (!downloadPlan || downloadAbort || deletingMaps) return;
     const urls = [...downloadPlan.urls];
     const total = urls.length;
     const controller = new AbortController();
     downloadAbort = controller;
-    $('check-download').disabled = $('offline-area').disabled = true;
+    setOfflineBusy(true);
     $('start-download').hidden = true;
     $('cancel-download').hidden = false;
     let completed = 0, bytes = 0;
-    let offlineCache;
     try {
-      offlineCache = await cache();
-      const ready = await Promise.race([
-        navigator.serviceWorker.ready,
-        new Promise((_, reject) => setTimeout(() => reject(new Error('Offline app not ready')), 9000))
-      ]);
-      if (!ready.active) throw new Error('Offline app not ready');
-      const saveNext = async () => {
-        while (!controller.signal.aborted) {
-          const url = urls.pop();
-          if (!url) return;
-          const response = await responseFor(url, AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]));
-          const blob = await response.blob();
-          controller.signal.throwIfAborted();
-          await offlineCache.put(url, new Response(blob, { headers: { 'Content-Type': 'image/png' } }));
-          completed++;
-          bytes += blob.size;
-          downloadStatus('保存中：' + completed + ' 件／' + total + ' 件');
-        }
-      };
-      const requested = [...urls];
-      const jobs = Array.from({ length: 4 }, () => saveNext().catch(error => {
-        controller.abort(error);
-        throw error;
-      }));
-      const outcomes = await Promise.allSettled(jobs);
-      if (outcomes.some(result => result.status === 'rejected') || controller.signal.aborted) throw new Error('Incomplete');
-      savedCoverage = [...new Set([...await readCoverage(), ...requested])];
-      await offlineCache.put(manifestUrl, new Response(JSON.stringify(savedCoverage)));
-      downloadStatus('保存済み：地図・標高 ' + completed + ' 件（約 ' + (bytes / 1000000).toFixed(1) + ' MB）。機内モードで開き直して確認できます。');
-      draw();
+      await withOfflineWrite(async () => {
+        const offlineCache = await cache();
+        const ready = await Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Offline app not ready')), 9000))
+        ]);
+        if (!ready.active) throw new Error('Offline app not ready');
+        const saveNext = async () => {
+          while (!controller.signal.aborted) {
+            const url = urls.pop();
+            if (!url) return;
+            const response = await responseFor(url, AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]));
+            const blob = await response.blob();
+            controller.signal.throwIfAborted();
+            await offlineCache.put(url, new Response(blob, { headers: { 'Content-Type': 'image/png' } }));
+            completed++;
+            bytes += blob.size;
+            downloadStatus('保存中：' + completed + ' 件／' + total + ' 件');
+          }
+        };
+        const jobs = Array.from({ length: 4 }, () => saveNext().catch(error => {
+          controller.abort(error);
+          throw error;
+        }));
+        const outcomes = await Promise.allSettled(jobs);
+        if (outcomes.some(result => result.status === 'rejected') || controller.signal.aborted) throw new Error('Incomplete');
+        savedCoverage = await readCoverage(offlineCache);
+        await offlineCache.delete(manifestUrl);
+        downloadStatus('保存済み：地図・標高 ' + completed + ' 件（約 ' + (bytes / 1000000).toFixed(1) + ' MB）。機内モードで開き直して確認できます。');
+        draw();
+      });
     } catch {
       downloadStatus('保存は完了していません（' + completed + ' 件取得）。通信・空き容量・対応範囲を確認し、再試行してください。');
     } finally {
       downloadAbort = null;
       downloadPlan = null;
-      $('check-download').disabled = $('offline-area').disabled = false;
+      setOfflineBusy(deletingMaps);
       $('cancel-download').hidden = true;
     }
   };
@@ -373,10 +454,16 @@ const terrain = (() => {
     selection = callback;
     $('download-controls').hidden = Boolean(callback);
     $('use-location').hidden = !callback;
-    $('place-name').value = '';
-    $('place-results').replaceChildren();
+    prefecture.value = '石川県';
+    listMunicipalities();
+    setOfflineBusy(Boolean(downloadAbort) || deletingMaps);
     invalidateDownload();
-    downloadStatus('');
+    if (!deletingMaps && !downloadAbort) downloadStatus('');
+    for (const [url, image] of visibleTiles) {
+      if (image.dataset.state !== 'failed') continue;
+      image.remove();
+      visibleTiles.delete(url);
+    }
     dialog.showModal();
     draw();
     refreshPoint();
@@ -389,7 +476,6 @@ const terrain = (() => {
 
   $('close-location').onclick = () => dialog.close();
   dialog.addEventListener('close', () => {
-    ++searchGeneration;
     ++elevationGeneration;
     pointers.clear();
     pinchDistance = null;

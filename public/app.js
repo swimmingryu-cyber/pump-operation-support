@@ -12,14 +12,12 @@ const defaultSuctionDiameter = 75;
 const seasonalWaterTemperatures = [5, 5, 10, 10, 15, 15, 20, 25, 20, 15, 10, 5];
 const seasonalWaterTemperature = seasonalWaterTemperatures[new Date().getMonth()];
 const equipmentTypes = {
-  50: '50 mmホース', 65: '65 mmホース',
-  fork: '分岐金具', coupling: '結合金具'
+  50: '50 mmホース', 65: '65 mmホース'
 };
 // Developer-maintained reference working pressures, not rupture or proof-test pressures.
 const hosePressureReference = 1.3;
 const defaultEquipmentLimits = {
-  50: hosePressureReference, 65: hosePressureReference,
-  fork: hosePressureReference, coupling: 1.3
+  50: hosePressureReference, 65: hosePressureReference
 };
 const preferencesKey = 'pump-operation-preferences';
 function validLocation(point) {
@@ -102,6 +100,8 @@ function load() {
 
 const data = load();
 let adjustedPressure = 0;
+let manualPressure = null;
+const manualPressureMax = 1.6;
 let beforeNozzleStop = new Map();
 let ctx = null, step = 0, partialDiameter = null, partialFlow = null;
 const $ = id => document.getElementById(id);
@@ -189,25 +189,6 @@ function calculate(configuredLines = data.lines) {
   return { ok: true, paths, lines, reference };
 }
 
-function isSmoothFlowCandidate(draft, lineIndex, branchIndex, diameter, flow) {
-  const nozzle = smoothNozzle(diameter, flow);
-  if (!nozzle || nozzle.p > smoothPressures.at(-1)) return false;
-
-  const lines = ports.map(emptyLine);
-  lines[lineIndex] = {
-    ...draft,
-    active: true,
-    branches: draft.branches.map((branch, index) => index === branchIndex
-      ? { ...branch, active: true, stopped: false, nozzle: 'ダブコン', smoothMode: 'flow', setting: diameter + '/' + flow }
-      : branch)
-  };
-  const setup = calculate(lines);
-  if (!setup.ok) return false;
-  const outlet = setup.paths.find(path => path.branchIndex === branchIndex);
-  const pressure = Math.max(0, requiredPressure(setup.lines, outlet));
-  return !equipmentChecks(solve(setup.lines, pressure)).some(check => check.exceeded);
-}
-
 function outletFlow(path, head) {
   return Math.sqrt(Math.max(0, head - path.elevation) / (path.nozzleCoefficient + path.hoseCoefficient));
 }
@@ -252,7 +233,6 @@ function solve(lines, p) {
       else lower = head;
     }
     const head = (lower + upper) / 2;
-    const couplingPressures = [];
     for (const path of line.outlets) {
       const q = outletFlow(path, head);
       nozzles[path.id] = {
@@ -264,18 +244,12 @@ function solve(lines, p) {
         const maximum = Math.max(head, end);
         equipment.push({ type: path.branch.diam, index: line.index, branchIndex: path.branchIndex,
           location: path.name + '側', pressure: maximum });
-        couplingPressures.push(maximum);
       }
     }
     const mainEnd = line.fork ? head + line.fitting : nozzles[line.outlets[0].id].p;
     const mainMaximum = Math.max(p, mainEnd);
     equipment.push({ type: line.diameter, index: line.index, branchIndex: null,
       location: line.name + '・主線', pressure: mainMaximum });
-    if (line.fork) equipment.push({ type: 'fork', index: line.index, branchIndex: null, location: line.name + '・分岐', pressure: mainEnd });
-    equipment.push({
-      type: 'coupling', index: line.index, branchIndex: null, location: line.name + '・ライン全体',
-      pressure: Math.max(mainMaximum, ...couplingPressures)
-    });
   }
   return { p, nozzles, equipment, total: nozzles.reduce((sum, nozzle) => sum + nozzle.q, 0) };
 }
@@ -284,31 +258,25 @@ function outletWarnings(nozzle, target) {
   const danger = [];
   const low = [];
   if (nozzle.force !== null && nozzle.force >= reactionReference) {
-    danger.push('反動力注意 ' + Math.round(nozzle.force) + ' N');
+    danger.push('反動力注意');
   }
   if (nozzle.q === 0) low.push('放水見込みなし');
   else if (nozzle.q < target.q * lowFlowFraction) low.push('設定流量の80％未満');
   return { danger, low };
 }
 
-function appendOutletWarnings(container, warnings) {
-  const groups = [
-    ['danger', '', warnings.danger],
-    ['low-output', '↓ ', warnings.low]
-  ];
-  for (const [color, direction, messages] of groups) {
-    if (!messages.length) continue;
-    const status = document.createElement('span');
-    status.className = 'outlet-warning ' + color;
-    if (color === 'danger') {
-      const title = document.createElement('strong');
-      title.className = 'reaction-warning-title';
-      title.textContent = '反動力注意';
-      status.append(title, messages.join(' ／ ').slice(title.textContent.length));
-    } else {
-      status.textContent = direction + messages.join(' ／ ');
-    }
-    container.append(status);
+function appendOutletWarnings(container, warnings, force) {
+  const reaction = document.createElement('span');
+  reaction.className = 'outlet-warning reaction-readout';
+  reaction.classList.toggle('danger', warnings.danger.length > 0);
+  const value = force === null ? '—' : Math.round(force) + ' N';
+  reaction.textContent = (warnings.danger[0] ?? '反動力') + ' ' + value;
+  container.append(reaction);
+  if (warnings.low.length) {
+    const low = document.createElement('span');
+    low.className = 'outlet-warning low-output';
+    low.textContent = '↓ ' + warnings.low.join(' ／ ');
+    container.append(low);
   }
 }
 
@@ -473,7 +441,7 @@ function toggleNozzle(branch) {
   if (!branch.stopped) {
     const result = calculate();
     if (result.paths.length) {
-      const { nozzles } = solve(result.lines, adjustedPressure);
+      const { nozzles } = solve(result.lines, manualPressure ?? adjustedPressure);
       for (const path of result.paths) {
         if (path.branch !== branch) previousOutputs.set(path.branch, nozzleEstimate(nozzles[path.id]));
       }
@@ -487,11 +455,51 @@ function pressureForAdjustment(result) {
   return result.reference ? Math.max(0, requiredPressure(result.lines, result.reference)) : 0;
 }
 
+function renderManualControls(result, solution) {
+  const active = manualPressure !== null;
+  const toggle = $('manual-pump-toggle');
+  toggle.textContent = active ? 'マニュアル送水調整を終了' : 'マニュアル送水調整';
+  toggle.setAttribute('aria-pressed', String(active));
+  toggle.disabled = !active && !solution;
+  $('manual-pump-controls').hidden = !active;
+  if (!active) return;
+  const pressure = $('manual-pressure');
+  const flow = $('manual-flow');
+  pressure.disabled = !solution;
+  flow.disabled = !solution;
+  pressure.max = manualPressureMax;
+  flow.max = solution ? solve(result.lines, manualPressureMax).total : 0;
+  pressure.value = manualPressure;
+  flow.value = solution?.total ?? 0;
+  for (const button of $('manual-pump-controls').querySelectorAll('[data-manual-input]')) {
+    const input = $(button.dataset.manualInput);
+    const bound = Number(button.dataset.delta) < 0 ? input.min : input.max;
+    button.disabled = input.disabled || Math.abs(input.valueAsNumber - Number(bound)) < 1e-6;
+  }
+  $('manual-pressure-value').textContent = manualPressure.toFixed(2) + ' MPa';
+  $('manual-flow-value').textContent = solution ? estimatedFlowText(solution.total) : '—';
+}
+
+function pressureForTotalFlow(lines, target, limit) {
+  if (target <= 0) return 0;
+  if (target >= solve(lines, limit).total) return limit;
+  let lower = 0;
+  let upper = limit;
+  for (let index = 0; index < 32; index++) {
+    const middle = (lower + upper) / 2;
+    if (solve(lines, middle).total < target) lower = middle;
+    else upper = middle;
+  }
+  return (lower + upper) / 2;
+}
+
 function render() {
   const result = calculate();
   const targetPressure = pressureForAdjustment(result);
+  const manual = manualPressure !== null;
+  const pumpPressure = manualPressure ?? adjustedPressure;
   const canAdjust = result.ok && Math.abs(targetPressure - adjustedPressure) > 1e-9;
-  const solution = result.paths.length ? solve(result.lines, adjustedPressure) : null;
+  const solution = result.paths.length ? solve(result.lines, pumpPressure) : null;
   let hasLowOutput = false;
   let hasHighReaction = false;
   $('deck').classList.toggle('flipped', Boolean(data.flipped));
@@ -571,7 +579,7 @@ function render() {
         const flowValue = document.createElement('span');
         flowValue.textContent = nozzleFlowText(roundEstimatedFlow(nozzle.q));
         flowValue.classList.toggle('nozzle-over-reference', nozzle.q > path.target.q + 1e-6);
-        const pressureValue = document.createElement('span');
+        const pressureValue = document.createElement('strong');
         pressureValue.textContent = nozzle.p.toFixed(2) + ' MPa';
         pressureValue.classList.toggle('nozzle-over-reference', nozzle.p > path.target.p + 1e-6);
         estimate.append('推定 ', flowValue, ' ／ ', pressureValue);
@@ -585,15 +593,19 @@ function render() {
         edit.append(estimate);
         const warning = document.createElement('small');
         warning.className = 'mixed-estimate';
-        appendOutletWarnings(warning, warnings);
+        appendOutletWarnings(warning, warnings, nozzle.force);
         if (warning.childElementCount) edit.append(warning);
-        if (path.id === result.reference.id && adjustedPressure > 0 &&
+        if (!manual && path.id === result.reference.id && adjustedPressure > 0 &&
             !canAdjust) {
           const basis = document.createElement('small');
           basis.className = 'pressure-basis';
-          basis.textContent = '◆圧力基準';
+          basis.textContent = '◆送水圧の算定元';
           edit.append(basis);
         }
+      } else if (branch.active && branch.setting) {
+        const reaction = document.createElement('small');
+        appendOutletWarnings(reaction, { danger: [], low: [] }, branch.stopped ? 0 : null);
+        edit.append(reaction);
       }
       group.append(edit);
       if (branch.active && branch.setting) {
@@ -618,8 +630,10 @@ function render() {
   updateLayout();
   const pr = document.querySelector('.pressure');
   const configured = data.lines.some(line => line.active);
-  pr.textContent = adjustedPressure.toFixed(2) + ' MPa';
-  pr.classList.toggle('danger', adjustedPressure > 1.4);
+  pr.textContent = pumpPressure.toFixed(2) + ' MPa';
+  $('pump-heading').textContent = manual ? '吐出圧力（手動）' : '必要送水圧力';
+  $('throttle').hidden = manual;
+  renderManualControls(result, solution);
   $('throttle').disabled = !result.ok;
   $('total').hidden = !solution;
   $('total-value').textContent = solution ? estimatedFlowText(solution.total) : '';
@@ -652,7 +666,7 @@ function render() {
   $('throttle').classList.toggle('flash-under', hasUnder);
   $('throttle').setAttribute('aria-label', ['スロットル調整',
     hasOver ? '超過警告あり' : '', hasUnder ? '圧力不足あり' : ''].filter(Boolean).join('、'));
-  alert.textContent = solution ? (adjustedPressure > 0 ? pumpWarnings(solution) : '')
+  alert.textContent = solution ? (pumpPressure > 0 ? pumpWarnings(solution) : '')
     : !result.ok ? '未入力の筒先・ホースがあります'
     : configured ? '全線停止中' : '';
 }
@@ -876,7 +890,7 @@ if (b.nozzle === 'ダブコン') {
   modeButton.id = 'smooth-mode';
   const values = grid(5);
   const candidates = pressureMode ? smoothPressures : smoothFlowCandidates.filter(flow =>
-    isSmoothFlowCandidate(ctx.draft, ctx.i, ctx.j ?? 0, partialDiameter, flow));
+    (smoothNozzle(partialDiameter, flow)?.p ?? Infinity) <= smoothPressures.at(-1));
   for (const value of candidates) {
     const nozzle = smoothNozzle(partialDiameter, value, ctx.smoothMode);
     const selected = partialDiameter === Number(b.setting?.split('/')[0])
@@ -896,7 +910,7 @@ if (b.nozzle === 'ダブコン') {
   o.append(text('口径（mm）'), diameters, modeButton, values);
   if (partialDiameter === null) o.append(text('先に口径を選択してください'));
   else if (!pressureMode && !candidates.length) {
-    o.append(text('この口径・付設条件で表示できる流量候補がありません。'));
+    o.append(text('この口径で表示できる流量候補がありません。'));
   } else if (!pressureMode) {
     o.append(text('赤：推定反動力が2人保持の参考値（300 N）を超過'));
   }
@@ -1110,6 +1124,31 @@ refreshSavedDraftPressure();
 document.querySelectorAll('[data-port]').forEach(button => {
   button.onclick = () => startEdit(ports.findIndex(port => port.key === button.dataset.port));
 });
+$('manual-pump-toggle').onclick = () => {
+  manualPressure = manualPressure === null ? Math.min(adjustedPressure, manualPressureMax) : null;
+  beforeNozzleStop.clear();
+  render();
+};
+$('manual-pressure').oninput = event => {
+  manualPressure = event.currentTarget.valueAsNumber;
+  beforeNozzleStop.clear();
+  render();
+};
+$('manual-flow').oninput = event => {
+  const result = calculate();
+  if (!result.paths.length) return;
+  manualPressure = pressureForTotalFlow(result.lines, event.currentTarget.valueAsNumber, manualPressureMax);
+  beforeNozzleStop.clear();
+  render();
+};
+for (const button of $('manual-pump-controls').querySelectorAll('[data-manual-input]')) {
+  button.onclick = () => {
+    const input = $(button.dataset.manualInput);
+    const next = input.valueAsNumber + Number(button.dataset.delta);
+    input.value = Math.max(Number(input.min), Math.min(Number(input.max), next));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+}
 $('throttle').onclick = () => {
   const result = calculate();
   if (!result.ok) return;
@@ -1138,6 +1177,7 @@ $('overlay').addEventListener('close', () => {
 $('reset').onclick = () => {
   if (!confirm('すべての設定を初期化しますか？')) return;
   adjustedPressure = 0;
+  manualPressure = null;
   delete data.quadraFogLimit;
   delete data.waterSource;
   delete data.suctionHeight;
