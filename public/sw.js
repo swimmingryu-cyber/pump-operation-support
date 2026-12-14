@@ -1,5 +1,5 @@
-const shellCache = 'pump-shell-0936';
-const shell = ['./', './index.html', './style.css?v=0936', './municipalities.js?v=0936', './terrain.js?v=0936', './app.js?v=0936', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const shellCache = 'pump-shell-0937';
+const shell = ['./', './index.html', './style.css?v=0937', './municipalities.js?v=0937', './terrain.js?v=0937', './app.js?v=0937', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(shellCache).then(cache => cache.addAll(shell)));
