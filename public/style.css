@@ -417,13 +417,13 @@ html:has(.branch-hose-step[open]) { overflow: hidden; }
   }
   .manual-active .line button small { line-height: 1.23; }
   .manual-active .line { grid-template-columns: minmax(0, 1fr); }
-  .manual-active .line > .line-card {
+  .manual-active .line:not(.has-fork) .main-controls > .line-card {
     flex-flow: row wrap;
     align-items: baseline;
     gap: 0 6px;
     min-height: 36px;
   }
-  .manual-active .line > .line-card .line-card-title { border: 0; }
+  .manual-active .line:not(.has-fork) .main-controls > .line-card .line-card-title { border: 0; }
   .manual-active .line .branch.with-hose {
     grid-template-columns: minmax(56px, 1fr) minmax(0, 3fr) auto;
   }
@@ -457,4 +457,83 @@ html:has(.branch-hose-step[open]) { overflow: hidden; }
   }
   .manual-active .line button small { font-size: 11px; }
   .manual-active .line button .reaction-readout { font-size: 13px; }
+}
+
+.main-controls { display: grid; min-width: 0; gap: 3px; grid-template-rows: 1fr; }
+.has-fork .main-controls { grid-template-rows: 1fr auto; }
+.line.has-fork { grid-template-columns: minmax(124px, 1fr) minmax(0, 4fr); }
+.line .fork-valve { min-height: 40px; }
+.line .hose-inlet { color: #bce7f6; }
+.valve-panel {
+  position: fixed;
+  z-index: 4;
+  background: #14283b;
+  color: #eef7ff;
+  border: 1px solid #6bd4fa;
+  border-radius: 9px;
+  padding: 6px;
+  box-shadow: 0 3px 12px #080f1b;
+}
+.valve-head { display: flex; align-items: center; justify-content: space-between; gap: 3px; }
+.valve-head strong { font-size: 13px; }
+.valve-head button { font-size: 20px; min-width: 36px; min-height: 36px; padding: 0; }
+.valve-branches { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; margin-top: 5px; }
+.valve-branches button, #edit-valve-line {
+  min-height: 38px;
+  padding-inline: 2px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+#edit-valve-line { display: block; padding-inline: 7px; margin: 4px auto 0; }
+#valve-arc { display: block; width: 100%; max-width: 165px; margin: 3px auto 0; touch-action: none; user-select: none; cursor: grab; }
+#valve-arc:active { cursor: grabbing; }
+#valve-arc:focus-visible { outline: 2px solid #ffdb65; outline-offset: -2px; }
+#valve-arc text { fill: #dceaf8; font-size: 11px; text-anchor: middle; }
+#valve-arc #valve-value { fill: white; font-size: 23px; font-weight: 700; }
+.valve-sector { fill: #173149; stroke: #507493; stroke-width: 1.25; }
+#valve-fill { fill: #25546c; }
+.valve-track, #valve-progress { fill: none; stroke: #91a9bf; stroke-width: 2.2; }
+#valve-progress { stroke: var(--hose-color); stroke-width: 3.5; }
+#valve-lever { stroke: var(--hose-color); stroke-width: 1.3; stroke-dasharray: 3 3; opacity: .65; }
+.valve-handle { fill: var(--hose-color); }
+#valve-handle { fill: var(--hose-color); stroke: #e3f8ff; stroke-width: 2; }
+
+@media (orientation: portrait) and (max-width: 600px) {
+  .shell:not(.manual-active) .deck {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "vehicle" "lines";
+  }
+  .shell:not(.manual-active) .vehicle {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "pump map";
+    align-items: center;
+  }
+  .shell:not(.manual-active) .vehicle .map { grid-area: map; height: 175px; }
+  .shell:not(.manual-active) .vehicle .pump { grid-area: pump; }
+  .shell:not(.manual-active) .vehicle .map [data-hose] { visibility: hidden; }
+  .shell:not(.manual-active) .deck.flipped .vehicle { grid-template-areas: "map pump"; }
+  .line.has-fork { grid-template-columns: minmax(108px, 33%) minmax(0, 1fr); }
+  .lines { grid-template-rows: none; }
+  .lines .line { grid-row: auto; }
+}
+
+@media (max-width: 700px) {
+  .line.has-fork .branches .branch.with-hose {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto 1fr;
+  }
+  .line.has-fork .branch.with-hose > button:first-child {
+    grid-column: 1 / -1;
+    flex-flow: row wrap;
+    justify-content: center;
+    align-items: baseline;
+    gap: 0 4px;
+    min-height: 30px;
+  }
+  .line.has-fork .branch.with-hose > button:first-child .line-card-title {
+    padding-bottom: 0;
+    margin-bottom: 0;
+    border: 0;
+  }
 }

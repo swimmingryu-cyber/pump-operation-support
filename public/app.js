@@ -103,6 +103,8 @@ let adjustedPressure = 0;
 let manualPressure = null;
 const manualPressureMax = 1.6;
 let beforeNozzleStop = new Map();
+let valveSelection = null;
+let valvePointer = null;
 let ctx = null, step = 0, partialDiameter = null, partialFlow = null;
 const $ = id => document.getElementById(id);
 function save(previousOutputs = new Map()) {
@@ -151,13 +153,28 @@ function nozzleName(index, branchIndex, fork) {
   return ports[index].label + '・筒先' + (fork ? (branchIndex ? ' B' : ' A') : '');
 }
 
-function calculate(configuredLines = data.lines) {
+function valveOpening(value) {
+  return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 100;
+}
+
+function valveLoss(diameter, opening) {
+  if (opening === 0 || opening === 100) return 0;
+  // Approximate effective area for a quarter-turn ball valve. The extra loss
+  // is relative to full opening so existing full-open results are preserved.
+  const area = Math.PI * (diameter / 2000) ** 2;
+  const fraction = (opening / 100) ** 1.7;
+  const fullOpenCoefficient = 1000 / (2 * 1e6 * (60000 * area) ** 2);
+  return fullOpenCoefficient * (1 / fraction ** 2 - 1);
+}
+
+function calculate(configuredLines = data.lines, ignoreValves = false) {
   const paths = [];
   const lines = [];
   let missing = false;
   configuredLines.forEach((line, index) => {
     if (!line.active) return;
     const outlets = [];
+    const opening = ignoreValves ? 100 : valveOpening(line.valveOpening);
     const branches = line.fork ? line.branches : line.branches.slice(0, 1);
     branches.forEach((branch, branchIndex) => {
       if (!branch.active || branch.stopped) return;
@@ -167,7 +184,10 @@ function calculate(configuredLines = data.lines) {
         missing = true;
         return;
       }
+      const branchOpening = ignoreValves || !line.fork ? 100 : valveOpening(branch.valveOpening);
       const entry = {
+        closed: opening === 0 || branchOpening === 0,
+        valveCoefficient: valveLoss(branch.diam, branchOpening),
         id: paths.length, index, branchIndex, branch, target,
         name: nozzleName(index, branchIndex, line.fork),
         elevation: (branch.elevation ?? 0) * pressurePerMetre,
@@ -179,27 +199,30 @@ function calculate(configuredLines = data.lines) {
       outlets.push(entry);
     });
     if (outlets.length) lines.push({
-      outlets, loss: hoseLoss(line.diam, line.count, 1), fitting: line.fork ? 0.02 : 0,
+      outlets, loss: hoseLoss(line.diam, line.count, 1), valveCoefficient: valveLoss(line.diam, opening),
+      closed: opening === 0, fitting: line.fork ? 0.02 : 0,
       fork: line.fork, index, name: ports[index].label, diameter: line.diam
     });
   });
   if (missing || !paths.length) return { ok: !missing, paths: [] };
 
-  const reference = pressureReference(lines, paths);
+  const flowing = paths.filter(path => !path.closed);
+  const reference = flowing.length ? pressureReference(lines, flowing) : null;
   return { ok: true, paths, lines, reference };
 }
 
 function outletFlow(path, head) {
-  return Math.sqrt(Math.max(0, head - path.elevation) / (path.nozzleCoefficient + path.hoseCoefficient));
+  if (path.closed) return 0;
+  return Math.sqrt(Math.max(0, head - path.elevation) / (path.nozzleCoefficient + path.hoseCoefficient + path.valveCoefficient));
 }
 
 function requiredPressure(lines, reference) {
   const line = lines.find(item => item.outlets.some(path => path.id === reference.id));
   const selected = line.outlets.find(path => path.id === reference.id);
-  const head = selected.elevation + (selected.nozzleCoefficient + selected.hoseCoefficient) * selected.target.q ** 2;
+  const head = selected.elevation + (selected.nozzleCoefficient + selected.hoseCoefficient + selected.valveCoefficient) * selected.target.q ** 2;
   const total = line.outlets.reduce((sum, path) =>
     sum + outletFlow(path, head), 0);
-  return head + line.fitting + line.loss * total ** 2;
+  return head + line.fitting + (line.loss + line.valveCoefficient) * total ** 2;
 }
 
 function pressureReference(lines, paths) {
@@ -223,13 +246,15 @@ function solve(lines, p) {
   }
   for (const line of lines) {
     // At a common supply pressure, the flow through the main hose is the sum of its branches.
-    let upper = p - line.fitting;
+    const fitting = line.outlets.some(path => !path.closed) ? line.fitting : 0;
+    const availablePressure = line.closed ? 0 : p - fitting;
+    let upper = availablePressure;
     let lower = Math.min(upper, ...line.outlets.map(path => path.elevation));
     const sumAt = head => line.outlets.reduce((sum, path) =>
       sum + outletFlow(path, head), 0);
     for (let i = 0; i < 48; i++) {
       const head = (lower + upper) / 2;
-      if (head + line.loss * sumAt(head) ** 2 > p - line.fitting) upper = head;
+      if (head + (line.loss + line.valveCoefficient) * sumAt(head) ** 2 > availablePressure) upper = head;
       else lower = head;
     }
     const head = (lower + upper) / 2;
@@ -241,15 +266,15 @@ function solve(lines, p) {
       };
       if (line.fork) {
         const end = nozzles[path.id].p;
-        const maximum = Math.max(head, end);
+        const inlet = path.closed ? 0 : Math.max(0, head - path.valveCoefficient * q ** 2);
         equipment.push({ type: path.branch.diam, index: line.index, branchIndex: path.branchIndex,
-          location: path.name + '側', pressure: maximum });
+          location: path.name + '側', pressure: Math.max(inlet, end), inlet });
       }
     }
-    const mainEnd = line.fork ? head + line.fitting : nozzles[line.outlets[0].id].p;
-    const mainMaximum = Math.max(p, mainEnd);
+    const inlet = line.closed ? 0 : Math.max(0, p - line.valveCoefficient * sumAt(head) ** 2);
+    const mainEnd = line.fork ? head + fitting : nozzles[line.outlets[0].id].p;
     equipment.push({ type: line.diameter, index: line.index, branchIndex: null,
-      location: line.name + '・主線', pressure: mainMaximum });
+      location: line.name + '・主線', pressure: Math.max(inlet, mainEnd), inlet });
   }
   return { p, nozzles, equipment, total: nozzles.reduce((sum, nozzle) => sum + nozzle.q, 0) };
 }
@@ -364,14 +389,14 @@ function pumpWarnings(result) {
 }
 
 function equipmentChecks(result) {
-  return result.equipment.map(({ type, index, branchIndex, location, pressure }) => {
+  return result.equipment.map(({ type, index, branchIndex, location, pressure, inlet }) => {
     const limit = preferences.equipmentLimits[type];
     const exceeded = Number.isFinite(limit) && pressure > limit + 1e-9;
     const label = (equipmentTypes[type] ?? type + ' mmホース') + '（' + location + '）';
     const value = estimatedPressureText(pressure)
       + (Number.isFinite(limit) ? ' ／ 警告参考値 ' + pressureText(limit) : ' ／ 使用圧未設定')
       + (exceeded ? ' ／ 警告参考値超過' : '');
-    return { label, value, exceeded, index, branchIndex };
+    return { label, value, exceeded, index, branchIndex, inlet };
   });
 }
 
@@ -452,6 +477,10 @@ function toggleNozzle(branch) {
 }
 
 function pressureForAdjustment(result) {
+  if (result.paths.some(path => path.closed || path.valveCoefficient > 0)
+      || result.lines?.some(line => line.valveCoefficient > 0)) {
+    result = calculate(data.lines, true);
+  }
   return result.reference ? Math.max(0, requiredPressure(result.lines, result.reference)) : 0;
 }
 
@@ -465,8 +494,8 @@ function renderManualControls(result, solution) {
   if (!active) return;
   const pressure = $('manual-pressure');
   const flow = $('manual-flow');
-  pressure.disabled = !solution;
-  flow.disabled = !solution;
+  pressure.disabled = !solution || Boolean(valveSelection);
+  flow.disabled = !solution || Boolean(valveSelection);
   pressure.max = manualPressureMax;
   flow.max = solution ? solve(result.lines, manualPressureMax).total : 0;
   pressure.value = manualPressure;
@@ -493,6 +522,171 @@ function pressureForTotalFlow(lines, target, limit) {
   return (lower + upper) / 2;
 }
 
+function hasValveAdjustments() {
+  return data.lines.some(line => line.active && (valveOpening(line.valveOpening) < 100
+    || (line.fork && line.branches.some(branch => branch.active && valveOpening(branch.valveOpening) < 100))));
+}
+
+function appendHoseInlet(card, checks, index, branchIndex) {
+  const check = checks.find(item => item.index === index && item.branchIndex === branchIndex);
+  if (!check) return;
+  const inlet = document.createElement('small');
+  inlet.className = 'hose-inlet';
+  inlet.textContent = '入口 ' + check.inlet.toFixed(2) + ' MPa';
+  card.append(inlet);
+}
+
+function valveTarget() {
+  const line = data.lines[valveSelection.index];
+  return valveSelection.fork ? line.branches[valveSelection.branch] : line;
+}
+
+function valveFacesLeft() {
+  if (valveSelection.fork) return valveSelection.branch === 0;
+  return ports[valveSelection.index].key.endsWith('rear') !== Boolean(data.flipped);
+}
+
+function valveTrigger(selection = valveSelection) {
+  const { key } = ports[selection.index];
+  return selection.fork ? $('fork-valve-' + key) : document.querySelector('[data-port="' + key + '"]');
+}
+
+function openValve(index, fork) {
+  closeValve(false);
+  valveSelection = { index, fork, branch: null };
+  beforeNozzleStop.clear();
+  render();
+  (fork ? $('valve-branches').querySelector('button') : $('valve-arc')).focus({ preventScroll: true });
+}
+
+function closeValve(restoreFocus = true) {
+  if (!valveSelection) return;
+  const selection = valveSelection;
+  const arc = $('valve-arc');
+  if (valvePointer !== null && arc.hasPointerCapture(valvePointer)) arc.releasePointerCapture(valvePointer);
+  valvePointer = null;
+  valveSelection = null;
+  save();
+  if (restoreFocus) valveTrigger(selection)?.focus({ preventScroll: true });
+}
+
+function positionValve() {
+  if (!valveSelection) return;
+  const trigger = valveTrigger();
+  if (!trigger) return;
+  const panel = $('valve-panel');
+  const frame = (valveSelection.fork ? trigger.closest('.main-controls') : $('map')).getBoundingClientRect();
+  const deck = $('deck').getBoundingClientRect();
+  panel.style.visibility = frame.bottom <= deck.top || frame.top >= deck.bottom ? 'hidden' : '';
+  panel.style.width = Math.floor(frame.width) + 'px';
+  const available = window.visualViewport?.height ?? window.innerHeight;
+  const top = Math.max(deck.top, Math.min(frame.top, available - panel.offsetHeight - 5));
+  panel.style.left = Math.round(frame.left) + 'px';
+  panel.style.top = Math.round(top) + 'px';
+}
+
+function renderValve() {
+  const panel = $('valve-panel');
+  panel.hidden = !valveSelection;
+  if (!valveSelection) return;
+  const { index, fork, branch } = valveSelection;
+  const target = valveTarget();
+  $('valve-title').textContent = ports[index].label + (fork ? '・分岐' : '・放口');
+  $('valve-branches').hidden = !fork;
+  $('edit-valve-line').hidden = fork;
+  for (const button of $('valve-branches').querySelectorAll('button')) {
+    button.setAttribute('aria-pressed', String(branch === Number(button.dataset.valveBranch)));
+  }
+  const arc = $('valve-arc');
+  arc.toggleAttribute('hidden', !target);
+  if (target) {
+    const opening = valveOpening(target.valveOpening);
+    const left = valveFacesLeft();
+    const angle = opening * Math.PI / 200;
+    const x = 30 + 83 * Math.cos(angle);
+    const y = 106 - 83 * Math.sin(angle);
+    const partial = opening ? ' A83 83 0 0 0 ' + x + ' ' + y : '';
+    $('valve-shape').setAttribute('transform', left ? 'translate(150 0) scale(-1 1)' : '');
+    $('valve-fill').setAttribute('d', 'M30 106H113' + partial + 'Z');
+    $('valve-progress').setAttribute('d', 'M113 106' + partial);
+    $('valve-lever').setAttribute('d', 'M30 106 L' + x + ' ' + y);
+    $('valve-handle').setAttribute('cx', x);
+    $('valve-handle').setAttribute('cy', y);
+    $('valve-open-label').setAttribute('x', left ? '120' : '30');
+    $('valve-closed-label').setAttribute('x', left ? '37' : '113');
+    $('valve-value').setAttribute('x', left ? '88' : '62');
+    $('valve-value').textContent = opening + '%';
+    arc.setAttribute('aria-valuenow', opening);
+    arc.setAttribute('aria-valuetext', opening === 0 ? '全閉' : opening === 100 ? '全開' : opening + '%');
+  }
+  positionValve();
+}
+
+function setValveOpening(value) {
+  const target = valveTarget();
+  if (!target || valveOpening(target.valveOpening) === value) return;
+  target.valveOpening = value;
+  beforeNozzleStop.clear();
+  render();
+}
+
+function setValveFromPointer(event) {
+  const transform = $('valve-arc').getScreenCTM();
+  if (!transform) return;
+  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
+  const x = valveFacesLeft() ? 150 - point.x : point.x;
+  const angle = Math.atan2(Math.max(0, 106 - point.y), Math.max(0, x - 30));
+  setValveOpening(Math.round(angle * 200 / Math.PI));
+}
+
+$('valve-close').onclick = () => closeValve();
+$('edit-valve-line').onclick = () => {
+  const { index } = valveSelection;
+  closeValve(false);
+  startEdit(index);
+};
+for (const button of $('valve-branches').querySelectorAll('button')) {
+  button.onclick = () => {
+    valveSelection.branch = Number(button.dataset.valveBranch);
+    renderValve();
+    $('valve-arc').focus({ preventScroll: true });
+  };
+}
+const valveArc = $('valve-arc');
+valveArc.onpointerdown = event => {
+  if (!valveSelection || event.button !== 0 || valvePointer !== null) return;
+  valvePointer = event.pointerId;
+  valveArc.setPointerCapture(valvePointer);
+  setValveFromPointer(event);
+};
+valveArc.onpointermove = event => {
+  if (valvePointer === event.pointerId) setValveFromPointer(event);
+};
+function endValveDrag(event) {
+  if (valvePointer !== event.pointerId) return;
+  valvePointer = null;
+  save();
+}
+valveArc.onpointerup = valveArc.onpointercancel = valveArc.onlostpointercapture = endValveDrag;
+valveArc.onkeydown = event => {
+  if (!valveSelection) return;
+  const current = valveOpening(valveTarget().valveOpening);
+  const keys = {
+    Home: 0, End: 100, ArrowUp: current + 1, ArrowDown: current - 1,
+    ArrowRight: current + (valveFacesLeft() ? 1 : -1),
+    ArrowLeft: current + (valveFacesLeft() ? -1 : 1)
+  };
+  if (!Object.hasOwn(keys, event.key)) return;
+  event.preventDefault();
+  setValveOpening(Math.max(0, Math.min(100, keys[event.key])));
+  save();
+};
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && valveSelection) closeValve();
+});
+window.addEventListener('resize', positionValve);
+document.addEventListener('scroll', positionValve, true);
+
 function render() {
   const result = calculate();
   const targetPressure = pressureForAdjustment(result);
@@ -506,6 +700,8 @@ function render() {
   $('deck').classList.toggle('flipped', Boolean(data.flipped));
   $('flip').setAttribute('aria-pressed', String(Boolean(data.flipped)));
   const equipment = solution ? equipmentChecks(solution) : [];
+  const valvesAdjusted = hasValveAdjustments();
+  const showInlets = Boolean(valveSelection) || valvesAdjusted;
   const list = $('lines');
   const lineScroll = list.scrollTop;
   list.replaceChildren();
@@ -513,8 +709,13 @@ function render() {
     const { key, label } = ports[index];
     const allowed = line.fork ? line.branches : line.branches.slice(0, 1);
     const active = allowed.filter(branch => branch.active);
-    const paused = active.length > 0 && active.every(branch => branch.stopped);
-    document.querySelector('[data-port="' + key + '"]').classList.toggle('configured', line.active);
+    const opening = valveOpening(line.valveOpening);
+    const paused = active.length > 0 && (opening === 0
+      || active.every(branch => branch.stopped || (line.fork && valveOpening(branch.valveOpening) === 0)));
+    const port = document.querySelector('[data-port="' + key + '"]');
+    port.classList.toggle('configured', line.active);
+    port.setAttribute('aria-expanded', String(Boolean(valveSelection && !valveSelection.fork && valveSelection.index === index)));
+    port.setAttribute('aria-label', '車両' + label + 'の放口' + (opening < 100 ? '、開度 ' + opening + '%' : ''));
     const hose = document.querySelector('[data-hose="' + key + '"]');
     hose.classList.toggle('attached', line.active);
     hose.classList.toggle('paused', paused);
@@ -522,13 +723,26 @@ function render() {
 
     const row = document.createElement('div');
     row.className = paused ? 'line paused' : 'line';
+    row.classList.toggle('has-fork', line.fork === true);
     row.dataset.line = key;
     row.style.setProperty('--slot', index + 1);
     const main = lineCard('主線（' + label + '）', () => startEdit(index), label + 'の主線を編集');
     const mainDetails = document.createElement('small');
-    mainDetails.textContent = `${line.diam} mm × ${line.count}本${line.fork ? '・分岐' : '・直結'}`;
+    mainDetails.textContent = `${line.diam} mm × ${line.count}本${line.fork ? '' : '・直結'}`;
     main.append(mainDetails);
+    if (opening < 100) main.append(text('放口 ' + opening + '%'));
+    if (showInlets) appendHoseInlet(main, equipment, index, null);
     showHoseWarning(main, equipment, index, null);
+    const mainControls = document.createElement('div');
+    mainControls.className = 'main-controls';
+    mainControls.append(main);
+    if (line.fork) {
+      const fork = control('分岐', () => openValve(index, true), label + 'の分岐バルブを調整');
+      fork.id = 'fork-valve-' + key;
+      fork.className = 'fork-valve';
+      fork.setAttribute('aria-expanded', String(Boolean(valveSelection?.fork && valveSelection.index === index)));
+      mainControls.append(fork);
+    }
     const branches = document.createElement('div');
     branches.className = 'branches';
 
@@ -543,6 +757,9 @@ function render() {
         const hoseDetails = document.createElement('small');
         hoseDetails.textContent = branch.count ? branch.diam + ' mm × ' + branch.count + '本' : '本数未設定';
         hoseEdit.append(hoseDetails);
+        const branchOpening = valveOpening(branch.valveOpening);
+        if (branchOpening < 100) hoseEdit.append(text('開度 ' + branchOpening + '%'));
+        if (showInlets) appendHoseInlet(hoseEdit, equipment, index, branchIndex);
         showHoseWarning(hoseEdit, equipment, index, branchIndex);
         group.append(hoseEdit);
       }
@@ -567,6 +784,7 @@ function render() {
       if (path) {
         const nozzle = solution.nozzles[path.id];
         const warnings = outletWarnings(nozzle, path.target);
+        if (path.closed) warnings.low.length = 0;
         if (warnings.danger.length) {
           hasHighReaction = true;
           edit.classList.add('flash-over');
@@ -596,8 +814,9 @@ function render() {
         const warning = document.createElement('small');
         warning.className = 'mixed-estimate';
         appendOutletWarnings(warning, warnings, nozzle.force);
+        if (path.closed) warning.append(text(line.valveOpening === 0 ? '放口 全閉' : '分岐 全閉'));
         if (warning.childElementCount) edit.append(warning);
-        if (!manual && path.id === result.reference.id && adjustedPressure > 0 &&
+        if (!manual && !valveSelection && path.id === result.reference?.id && adjustedPressure > 0 &&
             !canAdjust) {
           const basis = document.createElement('small');
           basis.className = 'pressure-basis';
@@ -621,7 +840,7 @@ function render() {
       }
       branches.append(group);
     });
-    row.append(main, branches);
+    row.append(mainControls, branches);
     list.append(row);
   });
   if (!data.lines.some(line => line.active)) {
@@ -634,10 +853,13 @@ function render() {
   const pr = document.querySelector('.pressure');
   const configured = data.lines.some(line => line.active);
   pr.textContent = pumpPressure.toFixed(2) + ' MPa';
-  $('pump-heading').textContent = manual ? '吐出圧力（手動）' : '必要送水圧力';
+  $('pump-heading').textContent = valveSelection ? '吐出圧力（固定）'
+    : manual ? '吐出圧力（手動）' : valvesAdjusted ? '吐出圧力' : '必要送水圧力';
   $('throttle').hidden = manual;
   renderManualControls(result, solution);
-  $('throttle').disabled = !result.ok;
+  $('throttle').disabled = !result.ok || Boolean(valveSelection);
+  $('throttle').textContent = valvesAdjusted ? 'スロットル調整（全開基準）' : 'スロットル調整';
+  $('manual-pump-toggle').disabled = Boolean(valveSelection) || (!manual && !solution);
   $('total').hidden = !solution;
   $('total-value').textContent = solution ? estimatedFlowText(solution.total) : '';
   $('total-status').hidden = result.ok;
@@ -667,11 +889,12 @@ function render() {
   const hasUnder = canAdjust && hasLowOutput;
   $('throttle').classList.toggle('flash-over', hasOver);
   $('throttle').classList.toggle('flash-under', hasUnder);
-  $('throttle').setAttribute('aria-label', ['スロットル調整',
+  $('throttle').setAttribute('aria-label', [$('throttle').textContent,
     hasOver ? '超過警告あり' : '', hasUnder ? '圧力不足あり' : ''].filter(Boolean).join('、'));
   alert.textContent = solution ? (pumpPressure > 0 ? pumpWarnings(solution) : '')
     : !result.ok ? '未入力の筒先・ホースがあります'
     : configured ? '全線停止中' : '';
+  renderValve();
 }
 function updateLayout() {
   const map = $('map');
@@ -682,6 +905,7 @@ function updateLayout() {
 }
 function closeOverlay() { $('overlay').close(); }
 function startEdit(index, branchIndex = null, mode = 'nozzle') {
+  closeValve(false);
   const line = data.lines[index];
   const branch = line.branches[branchIndex];
   const editingMainHose = branchIndex === null && line.active && Boolean(line.branches[0].setting);
@@ -1126,7 +1350,14 @@ async function refreshSavedDraftPressure() {
 refreshSavedDraftPressure();
 
 document.querySelectorAll('[data-port]').forEach(button => {
-  button.onclick = () => startEdit(ports.findIndex(port => port.key === button.dataset.port));
+  button.onclick = () => {
+    const index = ports.findIndex(port => port.key === button.dataset.port);
+    if (data.lines[index].active) openValve(index, false);
+    else {
+      closeValve(false);
+      startEdit(index);
+    }
+  };
 });
 $('manual-pump-toggle').onclick = () => {
   manualPressure = manualPressure === null ? Math.min(adjustedPressure, manualPressureMax) : null;
@@ -1182,6 +1413,7 @@ $('overlay').addEventListener('close', () => {
 });
 $('reset').onclick = () => {
   if (!confirm('すべての設定を初期化しますか？')) return;
+  closeValve(false);
   adjustedPressure = 0;
   manualPressure = null;
   delete data.quadraFogLimit;
